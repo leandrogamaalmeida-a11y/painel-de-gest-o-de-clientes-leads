@@ -324,19 +324,27 @@
     if (!window.sbClient || !window.role) return;
     const myId = getMyId();
     let rows = [];
-    const { data, error } = await window.sbClient.from('profiles').select('id, name, email, role, active');
+    const { data, error } = await window.sbClient.from('profiles').select('*');
     if (!error && Array.isArray(data)) {
-      rows = data;
-    } else {
-      const { data: appData } = await window.sbClient.from('app_users').select('id, name, email, role, active');
-      if (Array.isArray(appData)) rows = appData;
+      rows = rows.concat(data);
     }
+    const { data: appData, error: appErr } = await window.sbClient.from('app_users').select('*');
+    if (!appErr && Array.isArray(appData)) {
+      rows = rows.concat(appData);
+    }
+    const seen = new Set();
     usersList = rows
-      .filter(u => u && u.id && u.id !== myId && u.active !== false)
+      .filter(u => {
+        if (!u || !u.id || u.id === myId) return false;
+        if (u.active === false || u.ativo === false) return false;
+        if (seen.has(String(u.id))) return false;
+        seen.add(String(u.id));
+        return true;
+      })
       .map(u => ({
-        id: u.id,
-        name: u.name || u.email?.split('@')[0] || 'Usuário',
-        role: u.role || ''
+        id: String(u.id),
+        name: String(u.name ?? u.nome ?? u.full_name ?? u.email?.split('@')[0] ?? 'Usuário').trim(),
+        role: String(u.role ?? u['função'] ?? u.funcao ?? u.cargo ?? '').trim().toLowerCase()
       }))
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
