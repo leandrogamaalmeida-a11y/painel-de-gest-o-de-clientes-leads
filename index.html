@@ -88,24 +88,7 @@
             box-shadow: none !important;
             padding: 0 !important;
         }
-        #orgAgendaLeft #usersOpen {
-            display: inline-flex !important;
-            align-items: center !important;
-            gap: 8px !important;
-            padding: 8px 15px !important;
-            font-size: 14px !important;
-            border-radius: 10px !important;
-            background: #f59e0b !important;
-            color: #0f172a !important;
-            font-weight: 700 !important;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
-        }
-        #orgAgendaLeft #usersOpen[hidden] {
-            display: none !important;
-        }
-        #orgAgendaLeft #usersOpen i {
-            font-size: 16px !important;
-        }
+
         #orgAccountRight #accountLabel {
             border: 1.5px solid #f59e0b;
             border-radius: 8px;
@@ -515,9 +498,6 @@
 
                 <fieldset id="projetistaFieldset">
                     <legend class="text-xs font-semibold text-slate-700 uppercase mb-1">Projetistas responsáveis</legend>
-                    <select id="projetistaSelect" onchange="onProjetistaSelectChange(this.value)" class="w-full mb-1.5 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none">
-                        <option value="">Selecione um projetista...</option>
-                    </select>
                     <div id="projetistaInput" class="grid gap-1 max-h-36 overflow-y-auto bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="toggleDesignResponsibilities()"></div>
                     <p class="text-xs text-slate-500 mt-1">Selecione todos os projetistas que terão acesso a este cliente.</p>
                 </fieldset>
@@ -892,24 +872,30 @@
                 const monthFilter = params.get('month');
 
                 if (method === 'GET') {
-                    let q = sbClient.from('appointments').select('*');
-                    if (monthFilter) q = q.gte('day', monthFilter + '-01').lte('day', monthFilter + '-31');
-                    const { data, error } = await q.order('day', { ascending: true }).order('time', { ascending: true });
+                    const { data, error } = await sbClient.from('appointments').select('*');
                     if (error) throw error;
-                    return (data || []).map(a => ({
-                        id: a.id,
-                        day: a.day,
-                        time: a.time || '09:00',
-                        priority: a.priority || 'normal',
-                        body: a.body || '',
-                        owner_id: a.owner_id || currentAccount?.id || '',
-                        owner_name: a.owner_name || currentAccount?.name || 'Equipe',
-                        owner_role: a.owner_role || role || 'vendedor',
-                        stage_lead_id: a.stage_lead_id || null
-                    }));
+                    return (data || [])
+                        .map(raw => {
+                            const extra = (raw.data && typeof raw.data === 'object') ? raw.data : {};
+                            const a = { ...extra, ...raw };
+                            const dayVal = String(a.day || a.data_compromisso || a.date || '').slice(0, 10);
+                            return {
+                                id: String(a.id || ''),
+                                day: dayVal,
+                                time: String(a.time || a.horario || '09:00').slice(0, 5),
+                                priority: a.priority || a.prioridade || 'normal',
+                                body: a.body || a.descricao || a.titulo || '',
+                                owner_id: a.owner_id || '',
+                                owner_name: a.owner_name || 'Equipe',
+                                owner_role: a.owner_role || 'vendedor',
+                                stage_lead_id: a.stage_lead_id || null
+                            };
+                        })
+                        .filter(a => a.id && (!monthFilter || (a.day && a.day.startsWith(monthFilter))))
+                        .sort((a, b) => (a.day + ' ' + a.time).localeCompare(b.day + ' ' + b.time));
                 }
                 if (method === 'POST') {
-                    const row = {
+                    const fullRow = {
                         id: 'appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
                         day: body.day,
                         time: body.time,
@@ -919,9 +905,27 @@
                         owner_name: currentAccount?.name || 'Equipe',
                         owner_role: role || 'vendedor'
                     };
-                    const { error } = await sbClient.from('appointments').insert(row);
+                    let { error } = await sbClient.from('appointments').insert(fullRow);
+                    if (error && /column .* of 'appointments'|schema cache|invalid input syntax for type uuid/i.test(error.message || '')) {
+                        const coreRow = {
+                            day: fullRow.day,
+                            time: fullRow.time,
+                            priority: fullRow.priority,
+                            body: fullRow.body,
+                            owner_id: fullRow.owner_id,
+                            owner_name: fullRow.owner_name,
+                            owner_role: fullRow.owner_role
+                        };
+                        if (!/invalid input syntax for type uuid/i.test(error.message || '')) coreRow.id = fullRow.id;
+                        const retry1 = await sbClient.from('appointments').insert(coreRow).select().maybeSingle();
+                        if (!retry1.error) return retry1.data ? { ...fullRow, id: String(retry1.data.id || fullRow.id) } : fullRow;
+                        const minRow = { day: fullRow.day, time: fullRow.time, priority: fullRow.priority, body: fullRow.body };
+                        const retry2 = await sbClient.from('appointments').insert(minRow).select().maybeSingle();
+                        if (!retry2.error) return retry2.data ? { ...fullRow, id: String(retry2.data.id || fullRow.id) } : fullRow;
+                        error = retry2.error;
+                    }
                     if (error) throw error;
-                    return row;
+                    return fullRow;
                 }
                 if (method === 'PUT' && apptId) {
                     const patch = {

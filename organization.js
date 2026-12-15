@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button><button type="button" id="usersOpen" hidden title="Usuários" aria-label="Usuários"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Usuários</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
+  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -40,7 +40,15 @@
     // Fallback when target container is a <div> (e.g. #projetistaInput)
     select.replaceChildren();
     const isDesignerList = select.id === 'projetistaInput';
-    for (const [value,label] of entries) {
+    const validEntries = entries.filter(([v]) => Boolean(v));
+    if (isDesignerList && validEntries.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'text-xs text-slate-400 italic';
+      empty.textContent = 'Nenhum projetista cadastrado';
+      select.append(empty);
+      return;
+    }
+    for (const [value,label] of validEntries) {
       if (!value) continue;
       if (isDesignerList) {
         const lbl = document.createElement('label');
@@ -96,9 +104,9 @@
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
     const sellers = sourceUsers
-      .filter(u => normRole(u.role) === 'vendedor' || String(u.role || '').toLowerCase().includes('vend'))
+      .filter(u => normRole(u.role) === 'vendedor' && u.active !== false)
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
-      .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
+      .map(u => [u.id, u.name]);
     const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
     fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
     const activeRole = normRole(role || window.role);
@@ -134,7 +142,7 @@
   $('userRole')?.addEventListener('change',updatePlatformField);
   function updateDirectory() {
     window.refreshOriginOptions();
-    const sellers = users.filter(u=>u.role==='vendedor').map(u=>[u.id,u.name + (u.active === false ? ' (inativo)' : '')]);
+    const sellers = users.filter(u=>normRole(u.role)==='vendedor' && u.active !== false).map(u=>[u.id,u.name]);
     fillSelect($('sellerFilter'), sellers,[['','Todos os vendedores'],['administracao','Administração']]);
     window.refreshOwnerOptions();
     fillSelect($('agendaOwner'), users.map(u=>[u.id,`${u.name} · ${labels[u.role]}`]),[['','Toda a equipe'],['administracao','Administração (acesso original)']]);
@@ -295,7 +303,7 @@
   const retry = document.createElement('button'); retry.type='button'; retry.textContent='Atualizar'; retry.onclick=syncAgenda;
   $('agendaStatus')?.after(retry);
   if ($('agendaOpen')) $('agendaOpen').onclick = () => {
-    if ($('agendaScope')) $('agendaScope').textContent = 'Agenda compartilhada do setor. Você pode editar seus compromissos; o administrador do setor pode alterar os demais.';
+    if ($('agendaScope')) $('agendaScope').textContent = 'Agenda compartilhada entre toda a equipe. Todos os usuários podem adicionar, editar e excluir compromissos.';
     if ($('agendaOwnerLabel')) $('agendaOwnerLabel').hidden=false;
     setMonth(month); resetEditor(); $('agendaDialog')?.showModal(); syncAgenda();
   };
@@ -341,17 +349,23 @@
       const card=document.createElement('article');card.className='appointment-card priority-'+entry.priority;
       const heading=document.createElement('strong');heading.textContent=`${entry.time} · ${priorityLabels[entry.priority]}`;
       const content=document.createElement('p');content.className='appointment-text';content.textContent=entry.body;
-      const author=document.createElement('small');author.textContent=`${entry.owner_name} · ${labels[entry.owner_role]}`;card.append(heading,content,author);
-      if(['admin','admin_pos_vendas'].includes(role) || entry.owner_id===currentAccount?.id || (['pos_vendas','admin_pos_vendas'].includes(role) && entry.stage_lead_id)){
+      const author=document.createElement('small');author.textContent=`${entry.owner_name || 'Equipe'}${labels[entry.owner_role] ? ' · ' + labels[entry.owner_role] : ''}`;card.append(heading,content,author);
+      if(role){
         const actions=document.createElement('div');actions.className='appointment-actions';
         const edit=document.createElement('button');edit.type='button';edit.textContent='Editar';edit.onclick=()=>{
           $('appointmentId').value=entry.id;$('appointmentDay').value=entry.day;$('appointmentTime').value=entry.time;$('appointmentPriority').value=entry.priority;$('appointmentBody').value=entry.body;
           $('appointmentFormTitle').textContent='Editar compromisso';$('appointmentSave').textContent='Salvar alterações';$('appointmentCancel').hidden=false;$('appointmentBody').focus();
         };
-        const remove=document.createElement('button');remove.type='button';remove.textContent='Apagar';remove.onclick=async()=>{
-          if(!confirm('Apagar este compromisso para todos que podem vê-lo?'))return;
+        const remove=document.createElement('button');remove.type='button';remove.textContent='Excluir';remove.onclick=async()=>{
+          if(!confirm('Excluir este compromisso da agenda compartilhada?'))return;
           remove.disabled=true;
-          try{await endpoint('DELETE','appointments/'+entry.id);if($('appointmentId').value===entry.id)resetEditor();await syncAgenda();}
+          try{
+            await endpoint('DELETE','appointments/'+entry.id);
+            appointments = appointments.filter(a => a.id !== entry.id);
+            if($('appointmentId').value===entry.id)resetEditor();
+            renderCalendar();renderDay();
+            await syncAgenda();
+          }
           catch(e){$('agendaStatus').textContent=e.message;remove.disabled=false;}
         };actions.append(edit,remove);card.append(actions);
       }container.append(card);
@@ -363,8 +377,15 @@
     const id=$('appointmentId').value;
     const payload={day:$('appointmentDay').value,time:$('appointmentTime').value,priority:$('appointmentPriority').value,body:$('appointmentBody').value};
     try{
-      await endpoint(id?'PUT':'POST','appointments'+(id?'/'+id:''),payload);
-      selected=payload.day;setMonth(selected.slice(0,7));resetEditor();await syncAgenda();
+      const saved = await endpoint(id?'PUT':'POST','appointments'+(id?'/'+id:''),payload);
+      if (id) {
+        appointments = appointments.map(a => a.id === id ? { ...a, ...payload, ...(saved || {}) } : a);
+      } else if (saved && saved.id) {
+        appointments = [...appointments, saved];
+      }
+      selected=payload.day;setMonth(selected.slice(0,7));resetEditor();
+      renderCalendar();renderDay();
+      await syncAgenda();
     }catch(e){$('agendaStatus').textContent=e.message;}
     finally{saving=false;$('appointmentSave').disabled=false;}
   };
