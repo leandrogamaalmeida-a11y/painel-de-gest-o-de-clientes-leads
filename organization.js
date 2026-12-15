@@ -85,7 +85,8 @@
       .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
     const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
     fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
-    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+    const activeRole = role || window.role;
+    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(activeRole || '').toLowerCase());
     if ($('leadOwnerField')) {
       $('leadOwnerField').classList.toggle('hidden', !isSalesAdmin);
       $('leadOwnerField').style.display = isSalesAdmin ? '' : 'none';
@@ -124,11 +125,11 @@
     users = list; renderUsers(); updateDirectory();
   }
   window.ensureUsersLoaded = async () => {
-    if (!users.length && role) {
+    const activeRole = role || window.role;
+    if (activeRole) {
       try { await loadUsers(); } catch (_) {}
-    } else {
-      updateDirectory();
     }
+    updateDirectory();
   };
   function renderUsers() {
     if (!$('usersList')) return;
