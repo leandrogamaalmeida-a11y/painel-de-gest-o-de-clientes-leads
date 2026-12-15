@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
+  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button><button type="button" id="usersOpen" hidden title="Usuários" aria-label="Usuários"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Usuários</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -11,7 +11,7 @@
     <div class="org-content"><p id="agendaScope" class="org-muted"></p>
       <div class="calendar-toolbar"><button type="button" id="monthPrevious" aria-label="Mês anterior">‹</button><label>Mês<select id="agendaMonth"></select></label><label>Ano<input type="number" id="agendaYear" min="1900" max="9999"></label><button type="button" id="monthNext" aria-label="Próximo mês">›</button><button type="button" id="agendaToday">Hoje</button><label id="agendaOwnerLabel">Agenda<select id="agendaOwner"><option value="">Toda a equipe</option></select></label></div>
       <p id="agendaStatus" role="status" aria-live="polite"></p>
-      <div class="agenda-layout"><section><div class="calendar-week" aria-hidden="true"><span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span></div><div id="calendarDays" class="calendar-grid" aria-label="Dias do mês"></div><p class="priority-legend"><span class="priority-baixa">Baixa</span><span class="priority-normal">Normal</span><span class="priority-alta">Alta</span><span class="priority-urgente">Urgente</span></p></section>
+      <div class="agenda-layout"><section><div class="agenda-calendar-box"><div class="calendar-week" aria-hidden="true"><span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span></div><div id="calendarDays" class="calendar-grid" aria-label="Dias do mês"></div><p class="priority-legend"><span class="priority-baixa">Baixa</span><span class="priority-normal">Normal</span><span class="priority-alta">Alta</span><span class="priority-urgente">Urgente</span></p></div></section>
       <section class="agenda-day"><h3 id="selectedDate"></h3><div id="dayAppointments"></div>
         <form id="appointmentForm" class="org-form"><h3 id="appointmentFormTitle">Novo compromisso</h3><input id="appointmentId" type="hidden"><div class="org-fields"><label>Data<input type="date" id="appointmentDay" required></label><label>Horário<input type="time" id="appointmentTime" value="09:00" required></label></div><label>Importância<select id="appointmentPriority"><option value="baixa">Verde · Baixa</option><option value="normal" selected>Azul · Normal</option><option value="alta">Âmbar · Alta</option><option value="urgente">Vermelho · Urgente</option></select></label><label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o que precisa organizar…" required></textarea></label><p class="org-muted">Você pode adicionar vários compromissos na mesma data e horário.</p><div class="org-fields"><button class="org-primary" type="submit" id="appointmentSave">Adicionar compromisso</button><button type="button" id="appointmentCancel" hidden>Cancelar edição</button></div></form>
       </section></div></div>
@@ -61,21 +61,31 @@
   }
 
   function normRole(r) {
-    return String(r || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+    const cleaned = String(r || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    if (!cleaned) return '';
+    if (cleaned.includes('pos') && cleaned.includes('admin')) return 'admin_pos_vendas';
+    if (cleaned.includes('pos')) return 'pos_vendas';
+    if (cleaned.includes('admin') || cleaned === 'administracao') return 'admin';
+    if (cleaned.includes('projet') || cleaned.includes('design')) return 'projetista';
+    if (cleaned.includes('vend') || cleaned === 'seller') return 'vendedor';
+    return cleaned;
   }
 
   window.refreshOwnerOptions = (selectedDesigners = []) => {
-    const sourceUsers = (Array.isArray(users) && users.length) ? users : (Array.isArray(window._cachedProfiles) ? window._cachedProfiles : []);
-    const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
+    const sourceUsers = (Array.isArray(users) && users.length)
+      ? users
+      : ((Array.isArray(window._cachedProfiles) && window._cachedProfiles.length) ? window._cachedProfiles : []);
+    const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? (d.id || d.name || d) : d)));
     const designers = sourceUsers
-      .filter(u => ['projetista', 'designer', 'projetistas'].includes(normRole(u.role)) && u.active !== false)
+      .filter(u => (normRole(u.role) === 'projetista' || String(u.role || '').toLowerCase().includes('projet')) && u.active !== false)
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
       .map(u => [u.id, u.name]);
     fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
     fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado']]);
     const container = $('projetistaInput');
     if (container && selectedIds.size) {
       container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        if (selectedIds.has(String(cb.value))) cb.checked = true;
+        if (selectedIds.has(String(cb.value)) || selectedIds.has(String(cb.dataset.name || ''))) cb.checked = true;
       });
     }
     if ($('projetistaSelect') && selectedIds.size) {
@@ -86,15 +96,21 @@
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
     const sellers = sourceUsers
-      .filter(u => ['vendedor', 'seller', 'vendedores'].includes(normRole(u.role)))
+      .filter(u => normRole(u.role) === 'vendedor' || String(u.role || '').toLowerCase().includes('vend'))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
       .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
     const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
     fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
     const activeRole = normRole(role || window.role);
-    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(activeRole);
+    const isSalesAdmin = activeRole === 'admin';
     if ($('leadOwnerField')) {
+      $('leadOwnerField').hidden = !isSalesAdmin;
       $('leadOwnerField').classList.toggle('hidden', !isSalesAdmin);
-      $('leadOwnerField').style.display = isSalesAdmin ? '' : 'none';
+      $('leadOwnerField').style.display = isSalesAdmin ? 'block' : 'none';
+    }
+    if (!sourceUsers.length && (role || window.role) && !window._loadingUsersOnce) {
+      window._loadingUsersOnce = true;
+      loadUsers().catch(() => {}).finally(() => { window._loadingUsersOnce = false; });
     }
   };
   window.refreshOriginOptions = (savedOrigin) => {
@@ -125,38 +141,36 @@
   }
   async function loadUsers() {
     const gen = generation;
-    let list = [];
-    try {
-      list = await endpoint('GET','users');
-    } catch (_) {
-      list = [];
-    }
-    if (!Array.isArray(list) || list.length === 0) {
-      if (window.sbClient) {
-        let rows = [];
-        for (const tbl of ['profiles', 'app_users']) {
-          const { data, error } = await window.sbClient.from(tbl).select('*');
-          if (!error && Array.isArray(data)) rows = rows.concat(data);
-        }
-        const seen = new Set();
-        list = rows
-          .map(u => ({
-            id: String(u.id || u.user_id || u.email || ''),
-            name: String(u.name ?? u.nome ?? u.full_name ?? u.email?.split('@')[0] ?? 'Usuário').trim(),
-            email: u.email || '',
-            role: String(u.role ?? u['função'] ?? u.funcao ?? u.cargo ?? '').trim().toLowerCase(),
-            platform: u.platform || '',
-            active: u.active !== false && u.ativo !== false
-          }))
-          .filter(u => {
-            if (!u.id || seen.has(u.id)) return false;
-            seen.add(u.id);
-            return true;
-          });
+    let rows = [];
+    if (window.sbClient) {
+      for (const tbl of ['profiles', 'app_users']) {
+        const { data, error } = await window.sbClient.from(tbl).select('*');
+        if (!error && Array.isArray(data)) rows = rows.concat(data);
       }
     }
+    if (!rows.length) {
+      try {
+        const apiList = await endpoint('GET','users');
+        if (Array.isArray(apiList)) rows = apiList;
+      } catch (_) {}
+    }
+    const seen = new Set();
+    const list = rows
+      .map(u => ({
+        id: String(u.id || u.user_id || u.email || ''),
+        name: String(u.name ?? u.nome ?? u.full_name ?? u.email?.split('@')[0] ?? 'Usuário').trim(),
+        email: u.email || '',
+        role: normRole(u.role ?? u['função'] ?? u.funcao ?? u.cargo ?? ''),
+        platform: u.platform || '',
+        active: u.active !== false && u.ativo !== false
+      }))
+      .filter(u => {
+        if (!u.id || seen.has(u.id)) return false;
+        seen.add(u.id);
+        return true;
+      });
     if (gen !== generation) return;
-    users = Array.isArray(list) ? list : [];
+    users = list;
     window._cachedProfiles = users;
     renderUsers();
     updateDirectory();
@@ -177,7 +191,7 @@
       const row = document.createElement('div'); row.className = 'org-user';
       const details = document.createElement('div');
       const name = document.createElement('strong'); name.textContent = user.name;
-      const desc = document.createElement('p'); desc.textContent = `${user.email || ''} · ${labels[user.role]}${user.platform ? ' · '+user.platform : ''} · ${user.active ? 'Ativo' : 'Inativo'}`;
+      const desc = document.createElement('p'); desc.textContent = `${user.email || ''} · ${labels[user.role] || user.role || 'Sem função'}${user.platform ? ' · '+user.platform : ''} · ${user.active ? 'Ativo' : 'Inativo'}`;
       details.append(name,desc); row.append(details);
       if (['admin','admin_pos_vendas'].includes(role)) {
         const actions = document.createElement('div'); actions.className='org-user-actions';
@@ -215,7 +229,7 @@
   function handleRoleSync() {
     if (!$('userRole')) return;
     for (const option of $('userRole').options) option.disabled = role === 'admin_pos_vendas' && !['pos_vendas','admin_pos_vendas'].includes(option.value);
-    if ($('usersOpen')) $('usersOpen').hidden = true;
+    if ($('usersOpen')) $('usersOpen').hidden = !['admin','admin_pos_vendas'].includes(role);
     if ($('usersIntro')) $('usersIntro').textContent = role === 'admin_pos_vendas' ? 'Gerencie as contas de pós-vendas. Os clientes fechados e o acompanhamento são compartilhados somente com este setor.' : 'Gerencie as contas de vendas e crie acessos para pós-vendas. O acompanhamento de pós-vendas fica restrito ao próprio setor.';
     generation++; requestId++; users=[]; appointments=[]; updateDirectory();
     root.hidden = !role;
@@ -249,6 +263,7 @@
       resetUserForm();$('usersStatus').textContent=result.message;
       if(id===currentAccount?.id){currentAccount=await endpoint('GET','me');$('accountLabel').textContent=currentAccount.name+' · '+labels[currentAccount.role];}
       await loadUsers();
+      updateDirectory();
     } catch(e) { $('usersStatus').textContent=e.message; }
     finally { $('userSave').disabled=false; $('userPassword').value=''; }
   };

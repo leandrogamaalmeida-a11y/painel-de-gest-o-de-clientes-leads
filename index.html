@@ -88,8 +88,23 @@
             box-shadow: none !important;
             padding: 0 !important;
         }
-        #orgAccountRight #usersOpen {
+        #orgAgendaLeft #usersOpen {
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 8px !important;
+            padding: 8px 15px !important;
+            font-size: 14px !important;
+            border-radius: 10px !important;
+            background: #f59e0b !important;
+            color: #0f172a !important;
+            font-weight: 700 !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+        }
+        #orgAgendaLeft #usersOpen[hidden] {
             display: none !important;
+        }
+        #orgAgendaLeft #usersOpen i {
+            font-size: 16px !important;
         }
         #orgAccountRight #accountLabel {
             border: 1.5px solid #f59e0b;
@@ -119,13 +134,36 @@
         dialog.organization-dialog {
             margin: auto;
             border: 1px solid #cbd5e1;
-            border-radius: 16px;
+            border-radius: 18px;
             padding: 0;
-            max-width: 900px;
-            width: calc(100vw - 24px);
+            max-width: 720px;
+            width: calc(100vw - 32px);
+            max-height: calc(100vh - 36px);
+            overflow: hidden;
             background: #ffffff;
             color: #0f172a;
             box-shadow: 0 25px 50px rgba(15, 23, 42, 0.35);
+        }
+        #agendaDialog {
+            max-width: 690px;
+            width: calc(100vw - 32px);
+            max-height: calc(100vh - 40px);
+            border-radius: 18px;
+        }
+        #agendaDialog .org-header {
+            border-radius: 18px 18px 0 0;
+            padding: 11px 16px;
+        }
+        #agendaDialog .org-content {
+            padding: 12px 16px;
+            max-height: calc(100vh - 108px);
+            overflow-y: auto;
+        }
+        .agenda-calendar-box {
+            border: 2px solid #1e293b;
+            border-radius: 12px;
+            padding: 10px;
+            background: #ffffff;
         }
         dialog.organization-dialog::backdrop {
             background: rgba(15, 23, 42, 0.65);
@@ -142,7 +180,7 @@
         .calendar-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
         .calendar-week, .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
         .calendar-week { font-weight: 700; font-size: 11px; color: #64748b; margin-bottom: 4px; }
-        .calendar-cell { min-height: 62px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; text-align: left; background: #fff; font-size: 11px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+        .calendar-cell { min-height: 48px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 4px; text-align: left; background: #fff; font-size: 11px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
         .calendar-cell.selected { border-color: #f59e0b; background: #fffbeb; }
         .calendar-cell.today strong { color: #d97706; }
         .calendar-marker { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10px; border-radius: 4px; padding: 1px 4px; background: #e2e8f0; }
@@ -819,14 +857,22 @@
                     return list;
                 }
                 if (method === 'PATCH' && userId) {
-                    const patch = {};
+                    const patch = { id: userId };
                     if (body && typeof body.active === 'boolean') patch.active = body.active;
                     if (body && body.name) patch.name = body.name;
+                    if (body && body.email) patch.email = body.email;
                     if (body && body.role) patch.role = body.role;
                     if (body && body.platform !== undefined) patch.platform = body.platform;
-                    const { error } = await sbClient.from('profiles').update(patch).eq('id', userId);
-                    if (error) throw error;
-                    return { message: 'Usuário atualizado.' };
+                    let updated = false;
+                    for (const tbl of ['profiles', 'app_users']) {
+                        const { error } = await sbClient.from(tbl).upsert(patch, { onConflict: 'id' });
+                        if (!error) updated = true;
+                    }
+                    if (!updated) {
+                        const { error } = await sbClient.from('profiles').update(patch).eq('id', userId);
+                        if (error) throw error;
+                    }
+                    return { message: 'Usuário e função atualizados com sucesso!' };
                 }
                 if (method === 'POST') {
                     return { message: 'Para criar contas de login, cadastre o usuário em Authentication > Users no Supabase e defina o perfil em profiles.' };
@@ -1518,12 +1564,19 @@
         }
 
         function selectedDesigners() {
-            const checked = [...document.querySelectorAll('#projetistaInput input:checked')];
-            if (checked.length) return checked;
+            const checked = [...document.querySelectorAll('#projetistaInput input[type="checkbox"]:checked')];
+            if (checked.length) {
+                return checked.map(cb => ({
+                    value: cb.value,
+                    dataset: {
+                        name: (cb.dataset && cb.dataset.name) || cb.parentElement?.textContent?.trim() || 'Projetista'
+                    }
+                }));
+            }
             const sel = document.getElementById('projetistaSelect');
             if (sel && sel.value) {
                 const opt = sel.selectedOptions?.[0];
-                return [{ value: sel.value, dataset: { name: opt ? opt.textContent : 'Projetista' } }];
+                return [{ value: sel.value, dataset: { name: (opt ? opt.textContent : '').trim() || 'Projetista' } }];
             }
             return [];
         }
