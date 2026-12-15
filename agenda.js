@@ -18,7 +18,8 @@
     #skAgendaBar {
       position: fixed;
       top: 12px;
-      right: 12px;
+      left: 12px;
+      right: auto;
       z-index: 65;
       display: flex;
       align-items: center;

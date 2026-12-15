@@ -135,7 +135,7 @@
                 <span class="text-amber-300 group-hover:text-amber-200 font-bold uppercase tracking-widest text-sm">Gerenciamento</span>
             </button>
         </div>
-        <p class="absolute bottom-4 text-[10px] text-slate-500 tracking-wide">© 2010 - 2026 Styllo Kaza Móveis Planejados Ltda. Todos os direitos reservados.<br>Design de Alto Padrão em Itajaí - SC</p>
+        <p class="absolute bottom-4 text-[10px] text-slate-500 tracking-wide">© Styllo Kaza Móveis Planejados Ltda. Todos os direitos reservados.<br>Design de Alto Padrão em Itajaí - SC</p>
     </div>
     <script>
         // Evita "piscar" a Home ao atualizar a página quando o usuário já estava no painel
@@ -333,16 +333,13 @@
                 <button type="button" onclick="window.print()" class="bg-slate-800 hover:bg-slate-700 text-white px-8 py-3 rounded-xl font-bold text-sm shadow-lg hover:shadow-xl transition-all flex items-center gap-3 border border-slate-700 cursor-pointer">
                     <i class="fa-solid fa-file-pdf text-amber-400 text-lg"></i> Imprimir / Gerar PDF do Mês
                 </button>
-                <button type="button" onclick="logout()" class=" bg-slate-700 hover:bg-slate-600 text-white px-6 py-3 rounded-xl font-bold text-sm shadow-lg transition-all flex items-center gap-2 cursor-pointer">
-                    <i class="fa-solid fa-right-from-bracket"></i> Sair
-                </button>
             </div>
         </main>
     </div>
 
     <!-- Footer -->
     <footer class="py-6 border-t border-slate-200 bg-white text-center text-xs text-slate-500 font-medium tracking-wide">
-        © 2010 - 2026 Styllo Kaza Móveis Planejados Ltda. Todos os direitos reservados.<br>Design de Alto Padrão em Itajaí - SC
+        © Styllo Kaza Móveis Planejados Ltda. Todos os direitos reservados.<br>Design de Alto Padrão em Itajaí - SC
     </footer>
 
     <!-- Modal Form (Add / Edit) -->
@@ -521,13 +518,23 @@
                 return null;
             }
             sbUser = user;
-            let roleFromDb = user.app_metadata?.role || user.user_metadata?.role || 'admin';
+            let roleFromDb = user.app_metadata?.role || user.user_metadata?.role || 'vendedor';
             let nameFromDb = user.user_metadata?.name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuário';
             try {
                 if (sbClient) {
-                    const { data } = await sbClient.from('profiles').select('role, name').eq('id', user.id).maybeSingle();
+                    const { data } = await sbClient.from('profiles').select('id, email, role, name, active').eq('id', user.id).maybeSingle();
                     if (data?.role) roleFromDb = data.role;
                     if (data?.name) nameFromDb = data.name;
+                    if (!data && user.email) {
+                        const upsertPayload = {
+                            id: user.id,
+                            email: user.email,
+                            name: nameFromDb,
+                            role: roleFromDb,
+                            active: true
+                        };
+                        await sbClient.from('profiles').upsert(upsertPayload, { onConflict: 'id' }).catch(() => {});
+                    }
                 }
             } catch (_) {}
             sbRole = roleFromDb;
@@ -674,20 +681,40 @@
                 const rest = fullUrl.replace('/api/users', '').replace(/^\//, '');
                 const userId = rest.split('?')[0];
                 if (method === 'GET') {
+                    let rows = [];
                     const { data, error } = await sbClient.from('profiles').select('*');
-                    if (error) {
+                    if (!error && Array.isArray(data)) {
+                        rows = data;
+                    } else {
                         const { data: appData, error: appErr } = await sbClient.from('app_users').select('*');
-                        if (appErr) return [];
-                        return (appData || []).map(u => ({ ...u, active: u.active !== false }));
+                        if (!appErr && Array.isArray(appData)) rows = appData;
                     }
-                    return (data || []).map(u => ({
-                        id: u.id,
-                        name: u.name || u.email || 'Usuário',
-                        email: u.email || '',
-                        role: u.role || 'vendedor',
-                        platform: u.platform || '',
-                        active: u.active !== false
-                    }));
+                    const seen = new Set();
+                    const list = rows
+                        .map(u => ({
+                            id: String(u.id || u.user_id || u.email || ''),
+                            name: u.name || u.full_name || u.email || 'Usuário',
+                            email: u.email || '',
+                            role: (u.role || 'vendedor').toLowerCase(),
+                            platform: u.platform || '',
+                            active: u.active !== false
+                        }))
+                        .filter(u => {
+                            if (!u.id || seen.has(u.id)) return false;
+                            seen.add(u.id);
+                            return true;
+                        });
+                    if (sbAccount && sbAccount.id && !seen.has(String(sbAccount.id))) {
+                        list.unshift({
+                            id: String(sbAccount.id),
+                            name: sbAccount.name || sbAccount.email || 'Usuário',
+                            email: sbAccount.email || '',
+                            role: (sbAccount.role || 'vendedor').toLowerCase(),
+                            platform: '',
+                            active: true
+                        });
+                    }
+                    return list;
                 }
                 if (method === 'PATCH' && userId) {
                     const patch = {};
@@ -1126,7 +1153,15 @@
         function getLeadsForCurrentPeriod() {
             const owner = role === 'admin' ? document.getElementById('sellerFilter')?.value || '' : '';
             const designer = document.getElementById('designerFilter')?.value || '';
-            return globalLeads.filter(l => l.ano === currentYear && l.mes === currentMonth && (!owner || (owner === 'administracao' ? !l.owner_id : l.owner_id === owner)) && (!designer || leadDesignerIds(l).includes(designer)));
+            const uid = currentAccount?.id || '';
+            return globalLeads.filter(l => {
+                if (l.ano !== currentYear || l.mes !== currentMonth) return false;
+                if (role === 'vendedor' && uid && l.owner_id && l.owner_id !== uid) return false;
+                if (role === 'projetista' && uid && !leadDesignerIds(l).includes(uid)) return false;
+                if (owner && (owner === 'administracao' ? !!l.owner_id : l.owner_id !== owner)) return false;
+                if (designer && !leadDesignerIds(l).includes(designer)) return false;
+                return true;
+            });
         }
 
         function leadDesignerIds(lead) {
