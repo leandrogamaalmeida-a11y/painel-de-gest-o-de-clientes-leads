@@ -699,6 +699,7 @@
             const d = (row.data && typeof row.data === 'object') ? row.data : {};
             const merged = { ...d, ...row };
             if (!merged.id && d.id) merged.id = d.id;
+            merged.isFechado = merged.isFechado === true;
             return merged;
         }
 
@@ -772,7 +773,7 @@
                 if (error) throw error;
                 const totals = {};
                 (data || []).map(mapLeadRow).forEach(l => {
-                    if (l && (l.isFechado || l.condicao === 'Fechado') && l.valorFinal && l.ano && l.mes) {
+                    if (l && (l.isFechado === true || l.condicao === 'Fechado') && l.valorFinal && l.ano && l.mes) {
                         const key = `${l.ano}-${l.mes}`;
                         totals[key] = (totals[key] || 0) + parseCurrencyToNumber(l.valorFinal);
                     }
@@ -780,33 +781,6 @@
                 return { totals };
             }
             if (!sbClient) throw new Error('Supabase não inicializado.');
-            const cleanId = path ? decodeURIComponent(path.replace(/^\//, '')) : '';
-            if (method === 'GET') {
-                const { data, error } = await sbClient.from('leads').select('*');
-                if (error) throw error;
-                if (Array.isArray(data) && data.length > 0) {
-                    leadsTableColumns = Object.keys(data[0]);
-                }
-                return (data || []).map(mapLeadRow).filter(Boolean);
-            }
-            if (method === 'POST') {
-                const list = Array.isArray(body) ? body : [body];
-                const rows = list.filter(item => item && item.id).map(serializeLeadRow);
-                await upsertLeadsSafe(rows);
-                return { imported: rows.length };
-            }
-            if (method === 'PUT' && cleanId) {
-                const payload = serializeLeadRow({ ...body, id: cleanId });
-                await upsertLeadsSafe([payload]);
-                return payload.data || body;
-            }
-            if (method === 'PATCH' && cleanId) {
-                const existing = globalLeads.find(l => l.id === cleanId) || { id: cleanId };
-                const updated = { ...existing, ...body };
-                const payload = serializeLeadRow(updated);
-                await upsertLeadsSafe([payload]);
-                return updated;
-            }
             if (fullUrl && fullUrl.startsWith('/api/users')) {
                 const rest = fullUrl.replace('/api/users', '').replace(/^\//, '');
                 const userId = rest.split('?')[0];
@@ -906,7 +880,7 @@
                         owner_role: role || 'vendedor'
                     };
                     let { error } = await sbClient.from('appointments').insert(fullRow);
-                    if (error && /column .* of 'appointments'|schema cache|invalid input syntax for type uuid/i.test(error.message || '')) {
+                    if (error) {
                         const coreRow = {
                             day: fullRow.day,
                             time: fullRow.time,
@@ -922,9 +896,8 @@
                         const minRow = { day: fullRow.day, time: fullRow.time, priority: fullRow.priority, body: fullRow.body };
                         const retry2 = await sbClient.from('appointments').insert(minRow).select().maybeSingle();
                         if (!retry2.error) return retry2.data ? { ...fullRow, id: String(retry2.data.id || fullRow.id) } : fullRow;
-                        error = retry2.error;
+                        throw new Error(retry2.error.message || error.message || 'Erro ao salvar compromisso no Supabase.');
                     }
-                    if (error) throw error;
                     return fullRow;
                 }
                 if (method === 'PUT' && apptId) {
@@ -944,6 +917,37 @@
                     return { ok: true };
                 }
                 return {};
+            }
+            const cleanId = path ? decodeURIComponent(path.replace(/^\//, '')) : '';
+            if (method === 'GET') {
+                const { data, error } = await sbClient.from('leads').select('*');
+                if (error) throw error;
+                if (Array.isArray(data) && data.length > 0) {
+                    leadsTableColumns = Object.keys(data[0]);
+                }
+                const mapped = (data || []).map(mapLeadRow).filter(Boolean);
+                if (['pos_vendas', 'admin_pos_vendas'].includes(role) || (fullUrl && fullUrl.includes('post-sales'))) {
+                    return mapped.filter(l => l.isFechado === true);
+                }
+                return mapped;
+            }
+            if (method === 'POST') {
+                const list = Array.isArray(body) ? body : [body];
+                const rows = list.filter(item => item && item.id).map(serializeLeadRow);
+                await upsertLeadsSafe(rows);
+                return { imported: rows.length };
+            }
+            if (method === 'PUT' && cleanId) {
+                const payload = serializeLeadRow({ ...body, id: cleanId });
+                await upsertLeadsSafe([payload]);
+                return payload.data || body;
+            }
+            if (method === 'PATCH' && cleanId) {
+                const existing = globalLeads.find(l => l.id === cleanId) || { id: cleanId };
+                const updated = { ...existing, ...body };
+                const payload = serializeLeadRow(updated);
+                await upsertLeadsSafe([payload]);
+                return updated;
             }
             if (method === 'DELETE' && cleanId) {
                 const { error } = await sbClient.from('leads').delete().eq('id', cleanId);
@@ -1590,11 +1594,8 @@
         }
 
         function syncNewLeadClosure() {
-            if (document.getElementById('leadId').value) return;
-            const completed = document.getElementById('condicaoInput').value === 'Concluído';
             const closed = document.getElementById('leadClosed');
-            closed.checked = completed;
-            closed.disabled = completed;
+            if (closed) closed.disabled = false;
         }
 
         function applyLeadPeriod(lead) {
@@ -1662,8 +1663,11 @@
                 valorFinal: document.getElementById('valorFinalInput').value,
                 obs: document.getElementById('obsInput').value,
                 isProjetoPronto: existingLead ? (existingLead.isProjetoPronto || false) : false,
-                isFechado: document.getElementById('leadClosed').checked || (!id && condition === 'Concluído')
+                isFechado: Boolean(document.getElementById('leadClosed').checked)
             };
+            if (!leadData.isFechado && leadData.condicao === 'Fechado') {
+                leadData.condicao = 'Em Andamento';
+            }
             applyLeadPeriod(leadData);
 
             let leads = [...globalLeads];
@@ -1752,18 +1756,31 @@
             if (!isAdmin()) return;
             const leads = globalLeads;
             const lead = leads.find(l => l.id === id);
+            const checked = Boolean(isFechado);
+            let nextCondicao = lead?.condicao;
             if (lead) {
-                lead.isFechado = isFechado;
-                if (!isFechado && lead.condicao === 'Fechado') lead.condicao = 'Concluído';
+                lead.isFechado = checked;
+                if (!checked && lead.condicao === 'Fechado') {
+                    lead.condicao = 'Em Andamento';
+                }
+                nextCondicao = lead.condicao;
                 applyLeadPeriod(lead);
-                if (isFechado && lead.ano && lead.mes) showLeadPeriod(lead);
+                if (checked && lead.ano && lead.mes) showLeadPeriod(lead);
                 globalLeads = leads;
                 renderTable();
                 updateKPIs();
-                showToast(isFechado ? "Projeto marcado como Fechado!" : "Fechamento desmarcado.");
+                showToast(checked ? "Cliente marcado como Fechado e enviado ao Pós-Vendas!" : "Fechamento desmarcado e cliente removido do Pós-Vendas.");
             }
 
-            persist(api('PATCH', '/' + encodeURIComponent(id), { isFechado }), 'Erro ao atualizar na nuvem.');
+            persist(
+                api('PATCH', '/' + encodeURIComponent(id), {
+                    isFechado: checked,
+                    condicao: nextCondicao,
+                    ano: lead?.ano,
+                    mes: lead?.mes
+                }),
+                'Erro ao atualizar na nuvem.'
+            );
         }
 
         function toggleProjetoPronto(id, isProjetoPronto) {
@@ -1871,8 +1888,40 @@
             }
         };
 
+        function installPostSalesClosedFilter() {
+            if (typeof window.renderPostSales === 'function' && !window.renderPostSales._closedFiltered) {
+                const origPSRender = window.renderPostSales;
+                const wrappedPSRender = function(...args) {
+                    const allLeadsBackup = globalLeads;
+                    globalLeads = allLeadsBackup.filter(l => l && l.isFechado === true);
+                    try {
+                        return origPSRender.apply(this, args);
+                    } finally {
+                        globalLeads = allLeadsBackup;
+                    }
+                };
+                wrappedPSRender._closedFiltered = true;
+                window.renderPostSales = wrappedPSRender;
+            }
+            if (typeof window.updatePostSalesKPIs === 'function' && !window.updatePostSalesKPIs._closedFiltered) {
+                const origPSKPIs = window.updatePostSalesKPIs;
+                const wrappedPSKPIs = function(...args) {
+                    const allLeadsBackup = globalLeads;
+                    globalLeads = allLeadsBackup.filter(l => l && l.isFechado === true);
+                    try {
+                        return origPSKPIs.apply(this, args);
+                    } finally {
+                        globalLeads = allLeadsBackup;
+                    }
+                };
+                wrappedPSKPIs._closedFiltered = true;
+                window.updatePostSalesKPIs = wrappedPSKPIs;
+            }
+        }
+
         const _origRenderTable = renderTable;
         renderTable = function(...args) {
+            installPostSalesClosedFilter();
             const res = _origRenderTable.apply(this, args);
             setTimeout(() => window.enhancePostSalesUI?.(), 30);
             return res;

@@ -1,1001 +1,638 @@
 (() => {
-  if (document.getElementById('skAgendaRoot')) return;
-
-  const MONTHS = [
+  const STORAGE_KEY = 'sk_agenda_appointments_v1';
+  const labels = {
+    admin: 'Administrador - Vendas',
+    admin_pos_vendas: 'Administrador - Pós-vendas',
+    vendedor: 'Vendedor',
+    projetista: 'Projetista',
+    pos_vendas: 'Pós-vendas'
+  };
+  const priorityLabels = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
+  const months = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
   ];
 
-  const PRIORITY_CONFIG = {
-    baixa:   { label: 'Baixa',   badge: '🟢 Baixa',   bg: '#dcfce7', border: '#22c55e', text: '#14532d', dot: '#16a34a' },
-    normal:  { label: 'Normal',  badge: '🔵 Normal',  bg: '#dbeafe', border: '#3b82f6', text: '#1e3a8a', dot: '#2563eb' },
-    alta:    { label: 'Alta',    badge: '🟡 Alta',    bg: '#fef3c7', border: '#f59e0b', text: '#78350f', dot: '#d97706' },
-    urgente: { label: 'Urgente', badge: '🔴 Urgente', bg: '#fee2e2', border: '#ef4444', text: '#7f1d1d', dot: '#dc2626' }
-  };
-
-  const style = document.createElement('style');
-  style.textContent = `
-    #skAgendaBar {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      right: auto;
-      z-index: 65;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      background: rgba(15, 23, 42, 0.94);
-      color: #f8fafc;
-      border: 1px solid #475569;
-      border-radius: 12px;
-      padding: 6px 12px;
-      font-size: 12px;
-      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
-    }
-    #skAgendaBar[hidden] { display: none !important; }
-    #skAgendaOpenBtn {
-      background: #f59e0b;
-      color: #0f172a;
-      font-weight: 700;
-      border: none;
-      border-radius: 8px;
-      padding: 6px 12px;
-      font-size: 12px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    #skAgendaOpenBtn:hover { background: #fbbf24; }
-    #skAgendaAccountInfo {
-      font-size: 11px;
-      color: #cbd5e1;
-      max-width: 220px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    #skAgendaLogoutBtn {
-      background: #334155;
-      color: #f8fafc;
-      border: none;
-      border-radius: 8px;
-      padding: 6px 10px;
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    #skAgendaLogoutBtn:hover { background: #475569; }
-
-    #skAgendaBackdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.65);
-      backdrop-filter: blur(2px);
-      z-index: 80;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      overflow-y: auto;
-    }
-    #skAgendaBackdrop.open { display: flex; }
-
-    #skAgendaModal {
-      background: #ffffff;
-      color: #0f172a;
-      width: min(1040px, 100%);
-      max-height: 92vh;
-      border-radius: 18px;
-      border: 1px solid #cbd5e1;
-      box-shadow: 0 25px 60px rgba(15, 23, 42, 0.4);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    #skAgendaHeader {
-      background: #1e293b;
-      color: #ffffff;
-      padding: 14px 18px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    #skAgendaHeader h2 {
-      font-size: 16px;
-      font-weight: 800;
-      margin: 0;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    #skAgendaHeader small {
-      display: block;
-      font-size: 11px;
-      color: #fcd34d;
-      font-weight: 500;
-      margin-top: 2px;
-    }
-    #skAgendaCloseBtn {
-      background: rgba(255, 255, 255, 0.1);
-      color: #ffffff;
-      border: none;
-      border-radius: 8px;
-      width: 32px;
-      height: 32px;
-      font-size: 16px;
-      cursor: pointer;
-    }
-    #skAgendaCloseBtn:hover { background: rgba(255, 255, 255, 0.2); }
-
-    #skAgendaToolbar {
-      background: #f8fafc;
-      border-bottom: 1px solid #e2e8f0;
-      padding: 10px 18px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .sk-month-controls {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .sk-month-controls select,
-    .sk-month-controls input {
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      padding: 5px 8px;
-      font-size: 12px;
-      font-weight: 600;
-      background: #ffffff;
-      color: #0f172a;
-    }
-    .sk-nav-btn {
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #0f172a;
-      border-radius: 8px;
-      padding: 5px 10px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .sk-nav-btn:hover { background: #f1f5f9; }
-    .sk-today-btn {
-      background: #fef3c7;
-      border: 1px solid #f59e0b;
-      color: #78350f;
-      border-radius: 8px;
-      padding: 5px 10px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    #skAgendaStatus {
-      font-size: 12px;
-      font-weight: 600;
-      color: #475569;
-    }
-
-    #skAgendaBody {
-      padding: 16px 18px;
-      overflow-y: auto;
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 18px;
-    }
-    @media (max-width: 820px) {
-      #skAgendaBody { grid-template-columns: 1fr; }
-    }
-
-    .sk-cal-weekdays {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-      gap: 6px;
-      text-align: center;
-      font-size: 11px;
-      font-weight: 700;
-      color: #64748b;
-      margin-bottom: 6px;
-    }
-    .sk-cal-grid {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-      gap: 6px;
-    }
-    .sk-cal-blank {
-      min-height: 76px;
-      border-radius: 10px;
-      background: #f8fafc;
-      border: 1px dashed #e2e8f0;
-    }
-    .sk-cal-day {
-      min-height: 76px;
-      border: 1px solid #cbd5e1;
-      border-radius: 10px;
-      background: #ffffff;
-      padding: 6px;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 3px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      text-align: left;
-    }
-    .sk-cal-day:hover {
-      border-color: #f59e0b;
-      background: #fffbeb;
-    }
-    .sk-cal-day.today {
-      border-color: #2563eb;
-      box-shadow: inset 0 0 0 1px #2563eb;
-    }
-    .sk-cal-day.selected {
-      background: #fef3c7;
-      border-color: #d97706;
-      box-shadow: inset 0 0 0 2px #d97706;
-    }
-    .sk-cal-day-num {
-      font-size: 12px;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .sk-cal-pill {
-      width: 100%;
-      font-size: 10px;
-      font-weight: 700;
-      border-radius: 5px;
-      padding: 1px 5px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      border-left: 3px solid transparent;
-    }
-    .sk-cal-more {
-      font-size: 10px;
-      font-weight: 700;
-      color: #475569;
-    }
-
-    .sk-legend {
-      margin-top: 12px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 11px;
-      font-weight: 700;
-    }
-    .sk-legend-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 8px;
-      border-radius: 999px;
-      border: 1px solid #e2e8f0;
-      background: #f8fafc;
-    }
-
-    .sk-side-panel {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .sk-day-heading {
-      font-size: 14px;
-      font-weight: 800;
-      color: #0f172a;
-      margin: 0 0 8px 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    #skDayList {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-height: 210px;
-      overflow-y: auto;
-    }
-    .sk-appt-card {
-      border-radius: 10px;
-      padding: 10px;
-      border: 1px solid #cbd5e1;
-      border-left-width: 5px;
-      background: #ffffff;
-    }
-    .sk-appt-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      margin-bottom: 4px;
-    }
-    .sk-appt-time {
-      font-size: 12px;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .sk-appt-prio {
-      font-size: 10px;
-      font-weight: 800;
-      padding: 2px 7px;
-      border-radius: 999px;
-    }
-    .sk-appt-body {
-      font-size: 12px;
-      color: #1e293b;
-      white-space: pre-wrap;
-      word-break: break-word;
-      margin: 4px 0;
-    }
-    .sk-appt-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 10px;
-      color: #64748b;
-      margin-top: 6px;
-    }
-    .sk-appt-actions {
-      display: flex;
-      gap: 6px;
-    }
-    .sk-mini-btn {
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      color: #0f172a;
-      border-radius: 6px;
-      padding: 2px 7px;
-      font-size: 10px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .sk-mini-btn:hover { background: #e2e8f0; }
-    .sk-mini-btn.danger {
-      border-color: #fca5a5;
-      background: #fef2f2;
-      color: #991b1b;
-    }
-    .sk-mini-btn.danger:hover { background: #fee2e2; }
-
-    #skApptForm {
-      background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 12px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    #skApptForm h3 {
-      margin: 0;
-      font-size: 13px;
-      font-weight: 800;
-      color: #0f172a;
-    }
-    .sk-form-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-    .sk-field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .sk-field label {
-      font-size: 11px;
-      font-weight: 700;
-      color: #334155;
-    }
-    .sk-field input,
-    .sk-field select,
-    .sk-field textarea {
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      padding: 7px 9px;
-      font-size: 12px;
-      color: #0f172a;
-      background: #f8fafc;
-      font-family: inherit;
-    }
-    .sk-field input:focus,
-    .sk-field select:focus,
-    .sk-field textarea:focus {
-      outline: none;
-      border-color: #f59e0b;
-      background: #ffffff;
-    }
-    .sk-form-actions {
-      display: flex;
-      gap: 8px;
-      justify-content: flex-end;
-    }
-    #skApptSaveBtn {
-      background: #f59e0b;
-      color: #0f172a;
-      font-weight: 800;
-      border: none;
-      border-radius: 8px;
-      padding: 8px 14px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    #skApptSaveBtn:hover { background: #fbbf24; }
-    #skApptCancelBtn {
-      background: #e2e8f0;
-      color: #334155;
-      font-weight: 700;
-      border: none;
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-  `;
-  document.head.appendChild(style);
-
-  const root = document.createElement('div');
-  root.id = 'skAgendaRoot';
-  root.className = 'no-print';
-
-  const now = new Date();
-  const todayStr = toLocalDay(now);
-
-  root.innerHTML = `
-    <div id="skAgendaBar" hidden>
-      <button type="button" id="skAgendaOpenBtn" title="Abrir calendário e compromissos">
-        <i class="fa-regular fa-calendar-days"></i> Agenda
-      </button>
-      <span id="skAgendaAccountInfo"></span>
-      <button type="button" id="skAgendaLogoutBtn">Sair</button>
-    </div>
-
-    <div id="skAgendaBackdrop" role="dialog" aria-modal="true" aria-labelledby="skAgendaTitle">
-      <div id="skAgendaModal">
-        <header id="skAgendaHeader">
-          <div>
-            <h2 id="skAgendaTitle"><i class="fa-regular fa-calendar-days text-amber-400"></i> Agenda de Compromissos</h2>
-            <small id="skAgendaSectorSubtitle">Sincronizado em tempo real com a equipe</small>
-          </div>
-          <button type="button" id="skAgendaCloseBtn" aria-label="Fechar agenda">✕</button>
-        </header>
-
-        <div id="skAgendaToolbar">
-          <div class="sk-month-controls">
-            <button type="button" class="sk-nav-btn" id="skPrevMonthBtn" title="Mês anterior">‹</button>
-            <select id="skMonthSelect" aria-label="Mês"></select>
-            <input type="number" id="skYearInput" min="1900" max="9999" style="width:76px" aria-label="Ano">
-            <button type="button" class="sk-nav-btn" id="skNextMonthBtn" title="Próximo mês">›</button>
-            <button type="button" class="sk-today-btn" id="skTodayBtn">Hoje</button>
-          </div>
-          <span id="skAgendaStatus" role="status" aria-live="polite"></span>
-        </div>
-
-        <div id="skAgendaBody">
-          <div>
-            <div class="sk-cal-weekdays" aria-hidden="true">
-              <span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span>
-            </div>
-            <div id="skCalendarGrid" class="sk-cal-grid"></div>
-            <div class="sk-legend" aria-label="Legenda de importância">
-              <span class="sk-legend-item" style="background:#dcfce7;border-color:#22c55e;color:#14532d">🟢 Baixa</span>
-              <span class="sk-legend-item" style="background:#dbeafe;border-color:#3b82f6;color:#1e3a8a">🔵 Normal</span>
-              <span class="sk-legend-item" style="background:#fef3c7;border-color:#f59e0b;color:#78350f">🟡 Alta</span>
-              <span class="sk-legend-item" style="background:#fee2e2;border-color:#ef4444;color:#7f1d1d">🔴 Urgente</span>
-            </div>
-          </div>
-
-          <aside class="sk-side-panel">
-            <div>
-              <div class="sk-day-heading">
-                <span id="skSelectedDayLabel">Compromissos do dia</span>
-                <span id="skDayCountBadge" style="font-size:11px;color:#64748b">0</span>
-              </div>
-              <div id="skDayList"></div>
-            </div>
-
-            <form id="skApptForm">
-              <h3 id="skApptFormTitle">Novo compromisso</h3>
-              <input type="hidden" id="skApptId">
-              <div class="sk-form-row">
-                <div class="sk-field">
-                  <label for="skApptDay">Data</label>
-                  <input type="date" id="skApptDay" required>
-                </div>
-                <div class="sk-field">
-                  <label for="skApptTime">Horário</label>
-                  <input type="time" id="skApptTime" value="09:00" required>
-                </div>
-              </div>
-              <div class="sk-field">
-                <label for="skApptPriority">Nível de importância</label>
-                <select id="skApptPriority">
-                  <option value="baixa">🟢 Baixa (Verde)</option>
-                  <option value="normal" selected>🔵 Normal (Azul)</option>
-                  <option value="alta">🟡 Alta (Amarelo / Âmbar)</option>
-                  <option value="urgente">🔴 Urgente (Vermelho)</option>
-                </select>
-              </div>
-              <div class="sk-field">
-                <label for="skApptBody">Descrição do compromisso</label>
-                <textarea id="skApptBody" rows="3" maxlength="4000" placeholder="Ex: Reunião de medição com cliente / entrega de projeto..." required></textarea>
-              </div>
-              <div class="sk-form-actions">
-                <button type="button" id="skApptCancelBtn" hidden>Cancelar</button>
-                <button type="submit" id="skApptSaveBtn">Salvar compromisso</button>
-              </div>
-            </form>
-          </aside>
-        </div>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(root);
-
-  function toLocalDay(d) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }
-
-  function formatPtBrDate(dayStr) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dayStr || '')) return dayStr || '';
-    const [y, m, d] = dayStr.split('-').map(Number);
-    const dt = new Date(y, m - 1, d, 12, 0, 0);
-    return dt.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'long', year: 'numeric' });
-  }
-
-  const barEl = document.getElementById('skAgendaBar');
-  const openBtn = document.getElementById('skAgendaOpenBtn');
-  const accountInfoEl = document.getElementById('skAgendaAccountInfo');
-  const logoutBtn = document.getElementById('skAgendaLogoutBtn');
-  const backdropEl = document.getElementById('skAgendaBackdrop');
-  const closeBtn = document.getElementById('skAgendaCloseBtn');
-  const subtitleEl = document.getElementById('skAgendaSectorSubtitle');
-  const monthSelectEl = document.getElementById('skMonthSelect');
-  const yearInputEl = document.getElementById('skYearInput');
-  const prevMonthBtn = document.getElementById('skPrevMonthBtn');
-  const nextMonthBtn = document.getElementById('skNextMonthBtn');
-  const todayBtn = document.getElementById('skTodayBtn');
-  const statusEl = document.getElementById('skAgendaStatus');
-  const gridEl = document.getElementById('skCalendarGrid');
-  const selectedDayLabelEl = document.getElementById('skSelectedDayLabel');
-  const dayCountBadgeEl = document.getElementById('skDayCountBadge');
-  const dayListEl = document.getElementById('skDayList');
-  const formEl = document.getElementById('skApptForm');
-  const formTitleEl = document.getElementById('skApptFormTitle');
-  const apptIdEl = document.getElementById('skApptId');
-  const apptDayEl = document.getElementById('skApptDay');
-  const apptTimeEl = document.getElementById('skApptTime');
-  const apptPriorityEl = document.getElementById('skApptPriority');
-  const apptBodyEl = document.getElementById('skApptBody');
-  const apptSaveBtn = document.getElementById('skApptSaveBtn');
-  const apptCancelBtn = document.getElementById('skApptCancelBtn');
-
-  MONTHS.forEach((name, idx) => {
-    monthSelectEl.add(new Option(name, String(idx + 1).padStart(2, '0')));
-  });
-
-  let selectedDay = todayStr;
-  let activeMonth = todayStr.slice(0, 7); // YYYY-MM
   let appointments = [];
-  let rtChannel = null;
-  let pollTimer = null;
-  let isSaving = false;
+  let selected = localDay(new Date());
+  let month = selected.slice(0, 7);
+  let requestId = 0;
+  let saving = false;
 
-  const ROLE_TITLES = {
-    admin: 'Administrador · Vendas',
-    admin_pos_vendas: 'Administrador · Pós-vendas',
-    vendedor: 'Vendedor · Vendas',
-    projetista: 'Projetista · Vendas',
-    pos_vendas: 'Pós-vendas'
-  };
+  const $ = id => document.getElementById(id);
 
-  function getRole() {
-    return window.role || (typeof role !== 'undefined' ? role : null);
+  function localDay(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 
-  function getAccount() {
-    return window.currentAccount || (typeof currentAccount !== 'undefined' ? currentAccount : null);
+  function normRole(r) {
+    const cleaned = String(r || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+    if (!cleaned) return '';
+    if (cleaned.includes('pos') && cleaned.includes('admin')) return 'admin_pos_vendas';
+    if (cleaned.includes('pos')) return 'pos_vendas';
+    if (cleaned.includes('admin') || cleaned === 'administracao') return 'admin';
+    if (cleaned.includes('projet') || cleaned.includes('design')) return 'projetista';
+    if (cleaned.includes('vend') || cleaned === 'seller') return 'vendedor';
+    return cleaned;
   }
 
-  function isPostSalesRole(r) {
-    return r === 'pos_vendas' || r === 'admin_pos_vendas';
+  function currentRole() {
+    return normRole((typeof role !== 'undefined' && role) || window.role || window.currentAccount?.role || '');
   }
 
-  function setMonthYear(ym) {
-    activeMonth = ym;
-    yearInputEl.value = ym.slice(0, 4);
-    monthSelectEl.value = ym.slice(5, 7);
+  function currentUser() {
+    return (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
   }
 
-  function resetForm(dayToSet) {
-    apptIdEl.value = '';
-    formTitleEl.textContent = 'Novo compromisso';
-    apptDayEl.value = dayToSet || selectedDay;
-    apptTimeEl.value = '09:00';
-    apptPriorityEl.value = 'normal';
-    apptBodyEl.value = '';
-    apptSaveBtn.textContent = 'Salvar compromisso';
-    apptCancelBtn.hidden = true;
+  function currentSector() {
+    const r = currentRole();
+    return ['pos_vendas', 'admin_pos_vendas'].includes(r) ? 'pos_vendas' : 'vendas';
   }
 
-  function normalizeAppointment(row) {
+  function inferAppointmentSector(a) {
+    if (a && (a.sector === 'pos_vendas' || a.sector === 'vendas')) return a.sector;
+    const r = normRole(a?.owner_role || a?.role || '');
+    return ['pos_vendas', 'admin_pos_vendas'].includes(r) ? 'pos_vendas' : 'vendas';
+  }
+
+  function readLocalAppointments() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeLocalAppointments(list) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (_) {}
+  }
+
+  function normalizeAppointment(raw) {
+    if (!raw) return null;
+    const extra = (raw.data && typeof raw.data === 'object') ? raw.data : {};
+    const a = { ...extra, ...raw };
+    const id = String(a.id || '');
+    const day = String(a.day || a.data_compromisso || a.date || '').slice(0, 10);
+    const time = String(a.time || a.horario || '09:00').slice(0, 5);
+    const priority = ['baixa', 'normal', 'alta', 'urgente'].includes(a.priority) ? a.priority : (a.prioridade || 'normal');
+    const body = String(a.body || a.descricao || a.titulo || '').trim();
+    if (!id || !day || !body) return null;
+    const ownerRole = normRole(a.owner_role || '');
+    const sector = inferAppointmentSector({ ...a, owner_role: ownerRole });
     return {
-      id: row.id,
-      day: row.day,
-      time: (row.time || '09:00').slice(0, 5),
-      priority: PRIORITY_CONFIG[row.priority] ? row.priority : 'normal',
-      body: row.body || '',
-      owner_id: row.owner_id || '',
-      owner_name: row.owner_name || 'Equipe',
-      owner_role: row.owner_role || ''
+      id,
+      day,
+      time,
+      priority,
+      body,
+      sector,
+      owner_id: a.owner_id || '',
+      owner_name: a.owner_name || 'Equipe',
+      owner_role: ownerRole || (sector === 'pos_vendas' ? 'pos_vendas' : 'vendedor')
     };
   }
 
-  async function fetchAppointmentsForMonth(ym) {
-    if (!window.sbClient || !getRole()) return [];
-    const startDay = `${ym}-01`;
-    const endDay = `${ym}-31`;
-    const { data, error } = await window.sbClient
-      .from('appointments')
-      .select('*')
-      .gte('day', startDay)
-      .lte('day', endDay)
-      .order('day', { ascending: true })
-      .order('time', { ascending: true });
-    if (error) throw error;
-    return (data || []).map(normalizeAppointment);
+  function mergeAndFilterBySector(rows, monthFilter) {
+    const sector = currentSector();
+    const byId = new Map();
+    for (const item of readLocalAppointments()) {
+      const norm = normalizeAppointment(item);
+      if (norm) byId.set(norm.id, norm);
+    }
+    for (const item of (Array.isArray(rows) ? rows : [])) {
+      const norm = normalizeAppointment(item);
+      if (norm) byId.set(norm.id, norm);
+    }
+    const merged = [...byId.values()];
+    writeLocalAppointments(merged);
+    return merged
+      .filter(a => a.sector === sector)
+      .filter(a => !monthFilter || a.day.startsWith(monthFilter))
+      .sort((a, b) => (a.day + ' ' + a.time).localeCompare(b.day + ' ' + b.time));
   }
 
-  async function loadAppointments() {
-    if (!getRole()) return;
-    statusEl.textContent = 'Sincronizando agenda...';
-    try {
-      const rows = await fetchAppointmentsForMonth(activeMonth);
-      appointments = rows;
-      statusEl.textContent = `Atualizado · ${rows.length} compromisso(s) no mês`;
-      renderCalendar();
-      renderSelectedDay();
-    } catch (err) {
-      console.error('Erro ao carregar agenda:', err);
-      statusEl.textContent = 'Erro ao carregar compromissos. Verifique a conexão.';
+  async function fetchMonthAppointments(monthFilter) {
+    const sb = window.sbClient;
+    if (sb) {
+      const { data, error } = await sb.from('appointments').select('*');
+      if (error) throw error;
+      return mergeAndFilterBySector(data || [], monthFilter);
     }
+    if (typeof window.api === 'function') {
+      const data = await window.api('GET', '', undefined, '/api/appointments?month=' + encodeURIComponent(monthFilter));
+      return mergeAndFilterBySector(Array.isArray(data) ? data : [], monthFilter);
+    }
+    return mergeAndFilterBySector([], monthFilter);
+  }
+
+  async function createAppointment(payload) {
+    const acc = currentUser();
+    const r = currentRole();
+    const sec = currentSector();
+    const fullRow = {
+      id: 'appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+      day: payload.day,
+      time: payload.time,
+      priority: payload.priority || 'normal',
+      body: payload.body,
+      sector: sec,
+      owner_id: acc?.id || null,
+      owner_name: acc?.name || 'Equipe',
+      owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor'),
+      data: {
+        sector: sec,
+        owner_id: acc?.id || null,
+        owner_name: acc?.name || 'Equipe',
+        owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor')
+      }
+    };
+
+    const sb = window.sbClient;
+    if (sb) {
+      let { data, error } = await sb.from('appointments').insert(fullRow).select().maybeSingle();
+      if (error) {
+        const coreRow = {
+          id: fullRow.id,
+          day: fullRow.day,
+          time: fullRow.time,
+          priority: fullRow.priority,
+          body: fullRow.body,
+          owner_id: fullRow.owner_id,
+          owner_name: fullRow.owner_name,
+          owner_role: fullRow.owner_role
+        };
+        const r1 = await sb.from('appointments').insert(coreRow).select().maybeSingle();
+        if (!r1.error) {
+          data = r1.data;
+          error = null;
+        } else {
+          const minRow = { day: fullRow.day, time: fullRow.time, priority: fullRow.priority, body: fullRow.body };
+          const r2 = await sb.from('appointments').insert(minRow).select().maybeSingle();
+          if (!r2.error) {
+            data = r2.data;
+            error = null;
+          } else {
+            error = r2.error;
+          }
+        }
+      }
+      if (error) throw error;
+      const saved = normalizeAppointment({ ...fullRow, ...(data || {}), sector: sec, owner_role: fullRow.owner_role }) || fullRow;
+      const currentAll = readLocalAppointments().filter(x => x.id !== saved.id);
+      writeLocalAppointments([...currentAll, saved]);
+      return saved;
+    }
+
+    const currentAll = readLocalAppointments().filter(x => x.id !== fullRow.id);
+    writeLocalAppointments([...currentAll, fullRow]);
+    return fullRow;
+  }
+
+  async function updateAppointment(id, payload) {
+    const sec = currentSector();
+    const patch = {
+      day: payload.day,
+      time: payload.time,
+      priority: payload.priority || 'normal',
+      body: payload.body
+    };
+    const sb = window.sbClient;
+    if (sb) {
+      const { error } = await sb.from('appointments').update(patch).eq('id', id);
+      if (error) throw error;
+    }
+    const existing = readLocalAppointments().find(x => x.id === id) || { id, sector: sec };
+    const updated = normalizeAppointment({ ...existing, ...patch, sector: existing.sector || sec }) || { ...existing, ...patch };
+    const nextList = readLocalAppointments().map(x => x.id === id ? updated : x);
+    writeLocalAppointments(nextList);
+    return updated;
+  }
+
+  async function removeAppointment(id) {
+    const sb = window.sbClient;
+    if (sb) {
+      const { error } = await sb.from('appointments').delete().eq('id', id);
+      if (error) throw error;
+    }
+    const nextList = readLocalAppointments().filter(x => String(x.id) !== String(id));
+    writeLocalAppointments(nextList);
+  }
+
+  function ensureAgendaModal() {
+    if ($('agendaDialog')) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <dialog id="agendaDialog" class="organization-dialog no-print" aria-labelledby="agendaTitle">
+        <header class="org-header">
+          <div>
+            <span class="org-eyebrow">ORGANIZAÇÃO DA EQUIPE</span>
+            <h2 id="agendaTitle">Agenda de compromissos</h2>
+          </div>
+          <button type="button" data-close="agendaDialog" aria-label="Fechar agenda">Fechar ×</button>
+        </header>
+        <div class="org-content">
+          <p id="agendaScope" class="org-muted"></p>
+          <div class="calendar-toolbar">
+            <button type="button" id="monthPrevious" aria-label="Mês anterior">‹</button>
+            <label>Mês<select id="agendaMonth"></select></label>
+            <label>Ano<input type="number" id="agendaYear" min="1900" max="9999"></label>
+            <button type="button" id="monthNext" aria-label="Próximo mês">›</button>
+            <button type="button" id="agendaToday">Hoje</button>
+            <label id="agendaOwnerLabel">Membro<select id="agendaOwner"><option value="">Toda a equipe do setor</option></select></label>
+          </div>
+          <p id="agendaStatus" role="status" aria-live="polite"></p>
+          <div class="agenda-layout">
+            <section>
+              <div class="agenda-calendar-box">
+                <div class="calendar-week" aria-hidden="true"><span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span></div>
+                <div id="calendarDays" class="calendar-grid" aria-label="Dias do mês"></div>
+                <p class="priority-legend"><span class="priority-baixa">Baixa</span><span class="priority-normal">Normal</span><span class="priority-alta">Alta</span><span class="priority-urgente">Urgente</span></p>
+              </div>
+            </section>
+            <section class="agenda-day">
+              <h3 id="selectedDate"></h3>
+              <div id="dayAppointments"></div>
+              <form id="appointmentForm" class="org-form">
+                <h3 id="appointmentFormTitle">Novo compromisso</h3>
+                <input id="appointmentId" type="hidden">
+                <div class="org-fields">
+                  <label>Data<input type="date" id="appointmentDay" required></label>
+                  <label>Horário<input type="time" id="appointmentTime" value="09:00" required></label>
+                </div>
+                <label>Importância
+                  <select id="appointmentPriority">
+                    <option value="baixa">Verde · Baixa</option>
+                    <option value="normal" selected>Azul · Normal</option>
+                    <option value="alta">Âmbar · Alta</option>
+                    <option value="urgente">Vermelho · Urgente</option>
+                  </select>
+                </label>
+                <label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o compromisso do seu setor…" required></textarea></label>
+                <p class="org-muted">Você pode adicionar vários compromissos na mesma data e horário.</p>
+                <div class="org-fields">
+                  <button class="org-primary" type="submit" id="appointmentSave">Adicionar compromisso</button>
+                  <button type="button" id="appointmentCancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+            </section>
+          </div>
+        </div>
+      </dialog>
+    `;
+    document.body.append(wrap);
+    if ($('agendaMonth') && !$('agendaMonth').options.length) {
+      months.forEach((name, idx) => $('agendaMonth').add(new Option(name, String(idx + 1).padStart(2, '0'))));
+    }
+    $('agendaDialog')?.querySelector('[data-close="agendaDialog"]')?.addEventListener('click', () => $('agendaDialog')?.close());
+  }
+
+  function populateSectorOwnerFilter() {
+    const sel = $('agendaOwner');
+    if (!sel) return;
+    const prev = sel.value;
+    const sec = currentSector();
+    const list = Array.isArray(window._cachedProfiles) && window._cachedProfiles.length
+      ? window._cachedProfiles
+      : (typeof window.getLoadedUsers === 'function' ? window.getLoadedUsers() : []);
+    const sectorMembers = (list || []).filter(u => {
+      const r = normRole(u.role);
+      const uSec = ['pos_vendas', 'admin_pos_vendas'].includes(r) ? 'pos_vendas' : 'vendas';
+      return uSec === sec && u.active !== false;
+    });
+    sel.replaceChildren(new Option('Toda a equipe do setor', ''));
+    for (const u of sectorMembers) {
+      const r = normRole(u.role);
+      sel.add(new Option(`${u.name} · ${labels[r] || r}`, u.id));
+    }
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    else sel.value = '';
+  }
+
+  function updateScopeText() {
+    const sec = currentSector();
+    if ($('agendaScope')) {
+      $('agendaScope').textContent = sec === 'pos_vendas'
+        ? 'Agenda do Pós-Vendas: visível apenas para membros do Pós-Vendas (Administrador - Pós-vendas e Pós-vendas).'
+        : 'Agenda de Vendas: visível apenas para membros de Vendas (Administrador - Vendas, Vendedor e Projetista).';
+    }
+    populateSectorOwnerFilter();
+  }
+
+  function setMonth(value) {
+    month = value;
+    if ($('agendaMonth')) $('agendaMonth').value = value.slice(5, 7);
+    if ($('agendaYear')) $('agendaYear').value = value.slice(0, 4);
+  }
+
+  function resetEditor() {
+    if ($('appointmentId')) $('appointmentId').value = '';
+    if ($('appointmentFormTitle')) $('appointmentFormTitle').textContent = 'Novo compromisso';
+    if ($('appointmentBody')) $('appointmentBody').value = '';
+    if ($('appointmentDay')) $('appointmentDay').value = selected;
+    if ($('appointmentPriority')) $('appointmentPriority').value = 'normal';
+    if ($('appointmentSave')) $('appointmentSave').textContent = 'Adicionar compromisso';
+    if ($('appointmentCancel')) $('appointmentCancel').hidden = true;
+  }
+
+  function visibleAppointments() {
+    const sec = currentSector();
+    const owner = $('agendaOwner')?.value || '';
+    return appointments.filter(a => a.sector === sec && (!owner || String(a.owner_id) === String(owner)));
   }
 
   function renderCalendar() {
-    gridEl.replaceChildren();
-    const [year, monthNum] = activeMonth.split('-').map(Number);
-    const firstWeekday = new Date(year, monthNum - 1, 1).getDay();
-    const totalDays = new Date(year, monthNum, 0).getDate();
-    const currentToday = toLocalDay(new Date());
-
-    for (let i = 0; i < firstWeekday; i++) {
-      const blank = document.createElement('div');
-      blank.className = 'sk-cal-blank';
-      gridEl.appendChild(blank);
+    const container = $('calendarDays');
+    if (!container) return;
+    container.replaceChildren();
+    const [year, monthNumber] = month.split('-').map(Number);
+    const offset = new Date(year, monthNumber - 1, 1).getDay();
+    const count = new Date(year, monthNumber, 0).getDate();
+    for (let i = 0; i < offset; i++) {
+      const blank = document.createElement('span');
+      blank.className = 'calendar-blank';
+      container.append(blank);
     }
-
-    for (let day = 1; day <= totalDays; day++) {
-      const dayStr = `${activeMonth}-${String(day).padStart(2, '0')}`;
-      const dayItems = appointments.filter(a => a.day === dayStr);
-
-      const cell = document.createElement('button');
-      cell.type = 'button';
-      cell.className = 'sk-cal-day';
-      if (dayStr === currentToday) cell.classList.add('today');
-      if (dayStr === selectedDay) cell.classList.add('selected');
-
-      const numEl = document.createElement('span');
-      numEl.className = 'sk-cal-day-num';
-      numEl.textContent = String(day);
-      cell.appendChild(numEl);
-
-      for (const item of dayItems.slice(0, 2)) {
-        const cfg = PRIORITY_CONFIG[item.priority] || PRIORITY_CONFIG.normal;
-        const pill = document.createElement('span');
-        pill.className = 'sk-cal-pill';
-        pill.style.backgroundColor = cfg.bg;
-        pill.style.borderLeftColor = cfg.border;
-        pill.style.color = cfg.text;
-        pill.textContent = `${item.time} ${item.body}`;
-        cell.appendChild(pill);
+    const visible = visibleAppointments();
+    for (let day = 1; day <= count; day++) {
+      const date = month + '-' + String(day).padStart(2, '0');
+      const entries = visible.filter(a => a.day === date);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'calendar-cell';
+      button.classList.toggle('selected', date === selected);
+      button.classList.toggle('today', date === localDay(new Date()));
+      button.setAttribute('aria-pressed', String(date === selected));
+      button.setAttribute('aria-label', `${day} de ${months[monthNumber - 1]} de ${year}, ${entries.length} compromisso(s)`);
+      const number = document.createElement('strong');
+      number.textContent = day;
+      button.append(number);
+      for (const entry of entries.slice(0, 2)) {
+        const marker = document.createElement('span');
+        marker.className = 'calendar-marker priority-' + entry.priority;
+        marker.textContent = entry.time + ' ' + entry.body;
+        button.append(marker);
       }
-
-      if (dayItems.length > 2) {
-        const more = document.createElement('span');
-        more.className = 'sk-cal-more';
-        more.textContent = `+${dayItems.length - 2} mais`;
-        cell.appendChild(more);
+      if (entries.length > 2) {
+        const more = document.createElement('small');
+        more.textContent = `+${entries.length - 2} compromissos`;
+        button.append(more);
       }
-
-      cell.onclick = () => {
-        selectedDay = dayStr;
-        resetForm(dayStr);
+      button.onclick = () => {
+        selected = date;
+        resetEditor();
         renderCalendar();
-        renderSelectedDay();
-        apptBodyEl.focus();
+        renderDay();
       };
-
-      gridEl.appendChild(cell);
+      container.append(button);
     }
   }
 
-  function renderSelectedDay() {
-    selectedDayLabelEl.textContent = `Dia ${formatPtBrDate(selectedDay)}`;
-    const dayItems = appointments.filter(a => a.day === selectedDay);
-    dayCountBadgeEl.textContent = `${dayItems.length} compromisso(s)`;
-    dayListEl.replaceChildren();
-
-    if (!dayItems.length) {
+  function renderDay() {
+    if ($('selectedDate')) {
+      $('selectedDate').textContent = new Date(selected + 'T12:00:00').toLocaleDateString('pt-BR', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric'
+      });
+    }
+    const container = $('dayAppointments');
+    if (!container) return;
+    container.replaceChildren();
+    const entries = visibleAppointments().filter(a => a.day === selected);
+    if (!entries.length) {
       const empty = document.createElement('p');
-      empty.style.cssText = 'font-size:12px;color:#64748b;text-align:center;padding:16px 8px;margin:0;';
-      empty.textContent = 'Nenhum compromisso neste dia. Preencha o formulário abaixo para adicionar.';
-      dayListEl.appendChild(empty);
+      empty.className = 'org-empty';
+      empty.textContent = 'Nenhum compromisso nesta data. Organize seu dia no campo abaixo.';
+      container.append(empty);
       return;
     }
-
-    const r = getRole();
-    const acc = getAccount();
-
-    for (const item of dayItems) {
-      const cfg = PRIORITY_CONFIG[item.priority] || PRIORITY_CONFIG.normal;
+    for (const entry of entries) {
       const card = document.createElement('article');
-      card.className = 'sk-appt-card';
-      card.style.borderLeftColor = cfg.border;
-      card.style.backgroundColor = cfg.bg;
+      card.className = 'appointment-card priority-' + entry.priority;
+      const heading = document.createElement('strong');
+      heading.textContent = `${entry.time} · ${priorityLabels[entry.priority] || entry.priority}`;
+      const content = document.createElement('p');
+      content.className = 'appointment-text';
+      content.textContent = entry.body;
+      const author = document.createElement('small');
+      author.textContent = `${entry.owner_name || 'Equipe'}${labels[entry.owner_role] ? ' · ' + labels[entry.owner_role] : ''}`;
+      card.append(heading, content, author);
 
-      const top = document.createElement('div');
-      top.className = 'sk-appt-top';
-
-      const timeEl = document.createElement('span');
-      timeEl.className = 'sk-appt-time';
-      timeEl.textContent = `🕒 ${item.time}`;
-
-      const prioEl = document.createElement('span');
-      prioEl.className = 'sk-appt-prio';
-      prioEl.style.backgroundColor = '#ffffff';
-      prioEl.style.color = cfg.text;
-      prioEl.style.border = `1px solid ${cfg.border}`;
-      prioEl.textContent = cfg.badge;
-
-      top.append(timeEl, prioEl);
-
-      const bodyEl = document.createElement('p');
-      bodyEl.className = 'sk-appt-body';
-      bodyEl.textContent = item.body;
-
-      const footer = document.createElement('div');
-      footer.className = 'sk-appt-footer';
-
-      const authorSpan = document.createElement('span');
-      authorSpan.textContent = `Por: ${item.owner_name || 'Equipe'}`;
-      footer.appendChild(authorSpan);
-
-      const canManage = ['admin', 'admin_pos_vendas'].includes(r) || (acc?.id && item.owner_id === acc.id);
-      if (canManage) {
+      if (currentRole()) {
         const actions = document.createElement('div');
-        actions.className = 'sk-appt-actions';
-
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'sk-mini-btn';
-        editBtn.textContent = 'Editar';
-        editBtn.onclick = () => {
-          apptIdEl.value = item.id;
-          apptDayEl.value = item.day;
-          apptTimeEl.value = item.time;
-          apptPriorityEl.value = item.priority;
-          apptBodyEl.value = item.body;
-          formTitleEl.textContent = 'Editar compromisso';
-          apptSaveBtn.textContent = 'Salvar alterações';
-          apptCancelBtn.hidden = false;
-          apptBodyEl.focus();
+        actions.className = 'appointment-actions';
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.textContent = 'Editar';
+        edit.onclick = () => {
+          $('appointmentId').value = entry.id;
+          $('appointmentDay').value = entry.day;
+          $('appointmentTime').value = entry.time;
+          $('appointmentPriority').value = entry.priority;
+          $('appointmentBody').value = entry.body;
+          $('appointmentFormTitle').textContent = 'Editar compromisso';
+          $('appointmentSave').textContent = 'Salvar alterações';
+          $('appointmentCancel').hidden = false;
+          $('appointmentBody').focus();
         };
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'sk-mini-btn danger';
-        delBtn.textContent = 'Excluir';
-        delBtn.onclick = async () => {
-          if (!confirm('Deseja excluir este compromisso?')) return;
-          delBtn.disabled = true;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Excluir';
+        remove.onclick = async () => {
+          if (!confirm('Excluir este compromisso da agenda do setor?')) return;
+          remove.disabled = true;
           try {
-            const { error } = await window.sbClient.from('appointments').delete().eq('id', item.id);
-            if (error) throw error;
-            if (apptIdEl.value === item.id) resetForm(selectedDay);
-            await loadAppointments();
-          } catch (err) {
-            console.error(err);
-            statusEl.textContent = 'Erro ao excluir compromisso.';
-            delBtn.disabled = false;
+            await removeAppointment(entry.id);
+            appointments = appointments.filter(a => a.id !== entry.id);
+            if ($('appointmentId').value === entry.id) resetEditor();
+            renderCalendar();
+            renderDay();
+          } catch (e) {
+            if ($('agendaStatus')) $('agendaStatus').textContent = e.message || 'Erro ao excluir compromisso.';
+            remove.disabled = false;
           }
         };
-
-        actions.append(editBtn, delBtn);
-        footer.appendChild(actions);
+        actions.append(edit, remove);
+        card.append(actions);
       }
-
-      card.append(top, bodyEl, footer);
-      dayListEl.appendChild(card);
+      container.append(card);
     }
   }
 
-  formEl.onsubmit = async (e) => {
-    e.preventDefault();
-    if (isSaving || !window.sbClient || !getRole()) return;
-
-    const dayVal = apptDayEl.value;
-    const timeVal = apptTimeEl.value || '09:00';
-    const prioVal = apptPriorityEl.value || 'normal';
-    const bodyVal = apptBodyEl.value.trim();
-    if (!dayVal || !bodyVal) return;
-
-    isSaving = true;
-    apptSaveBtn.disabled = true;
-    statusEl.textContent = 'Salvando compromisso...';
-
-    const acc = getAccount();
-    const r = getRole();
-    const idVal = apptIdEl.value;
-
+  async function syncAgenda() {
+    if (!currentRole()) return;
+    ensureAgendaModal();
+    updateScopeText();
+    const req = ++requestId;
+    if ($('agendaStatus')) $('agendaStatus').textContent = 'Carregando compromissos…';
     try {
-      if (idVal) {
-        const { error } = await window.sbClient
-          .from('appointments')
-          .update({
-            day: dayVal,
-            time: timeVal,
-            priority: prioVal,
-            body: bodyVal
-          })
-          .eq('id', idVal);
-        if (error) throw error;
-      } else {
-        const newRow = {
-          id: 'appt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-          day: dayVal,
-          time: timeVal,
-          priority: prioVal,
-          body: bodyVal,
-          owner_id: acc?.id || null,
-          owner_name: acc?.name || acc?.email || 'Equipe',
-          owner_role: r || 'vendedor'
-        };
-        const { error } = await window.sbClient.from('appointments').insert(newRow);
-        if (error) throw error;
+      const rows = await fetchMonthAppointments(month);
+      if (req !== requestId) return;
+      appointments = rows;
+      if ($('agendaStatus')) $('agendaStatus').textContent = '';
+      renderCalendar();
+      renderDay();
+    } catch (e) {
+      if (req !== requestId) return;
+      appointments = mergeAndFilterBySector([], month);
+      renderCalendar();
+      renderDay();
+      if ($('agendaStatus')) {
+        $('agendaStatus').textContent = 'Salvo localmente (Supabase: ' + (e.message || 'verifique a tabela appointments') + ').';
       }
-
-      selectedDay = dayVal;
-      setMonthYear(dayVal.slice(0, 7));
-      resetForm(selectedDay);
-      await loadAppointments();
-    } catch (err) {
-      console.error('Erro ao salvar compromisso:', err);
-      statusEl.textContent = 'Erro ao salvar compromisso. Tente novamente.';
-    } finally {
-      isSaving = false;
-      apptSaveBtn.disabled = false;
     }
-  };
-
-  apptCancelBtn.onclick = () => resetForm(selectedDay);
-
-  function shiftMonth(delta) {
-    const [y, m] = activeMonth.split('-').map(Number);
-    const dt = new Date(y, m - 1 + delta, 1, 12, 0, 0);
-    if (dt.getFullYear() < 1900 || dt.getFullYear() > 9999) return;
-    const nextYM = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
-    setMonthYear(nextYM);
-    selectedDay = `${nextYM}-01`;
-    resetForm(selectedDay);
-    loadAppointments();
   }
 
-  prevMonthBtn.onclick = () => shiftMonth(-1);
-  nextMonthBtn.onclick = () => shiftMonth(1);
+  function bindEvents() {
+    ensureAgendaModal();
+    if ($('agendaStatus') && !$('agendaRefreshBtn')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'agendaRefreshBtn';
+      btn.textContent = 'Atualizar';
+      btn.onclick = () => syncAgenda();
+      $('agendaStatus').after(btn);
+    }
 
-  function onManualMonthYearChange() {
-    const y = Number(yearInputEl.value);
-    const m = monthSelectEl.value;
-    if (!Number.isInteger(y) || y < 1900 || y > 9999 || !m) return;
-    const nextYM = `${String(y).padStart(4, '0')}-${m}`;
-    setMonthYear(nextYM);
-    selectedDay = `${nextYM}-01`;
-    resetForm(selectedDay);
-    loadAppointments();
-  }
+    if ($('agendaOpen')) {
+      $('agendaOpen').onclick = () => {
+        if (!currentRole()) return;
+        setMonth(month);
+        resetEditor();
+        updateScopeText();
+        $('agendaDialog')?.showModal();
+        syncAgenda();
+      };
+    }
 
-  monthSelectEl.onchange = onManualMonthYearChange;
-  yearInputEl.onchange = onManualMonthYearChange;
+    if ($('monthPrevious')) {
+      $('monthPrevious').onclick = () => {
+        const d = new Date(month + '-01T12:00:00');
+        d.setMonth(d.getMonth() - 1);
+        if (d.getFullYear() < 1900) return;
+        setMonth(localDay(d).slice(0, 7));
+        selected = month + '-01';
+        resetEditor();
+        syncAgenda();
+      };
+    }
 
-  todayBtn.onclick = () => {
-    const t = toLocalDay(new Date());
-    selectedDay = t;
-    setMonthYear(t.slice(0, 7));
-    resetForm(selectedDay);
-    loadAppointments();
-  };
+    if ($('monthNext')) {
+      $('monthNext').onclick = () => {
+        const d = new Date(month + '-01T12:00:00');
+        d.setMonth(d.getMonth() + 1);
+        if (d.getFullYear() > 9999) return;
+        setMonth(localDay(d).slice(0, 7));
+        selected = month + '-01';
+        resetEditor();
+        syncAgenda();
+      };
+    }
 
-  function startRealtimeSync() {
-    if (!window.sbClient || rtChannel) return;
-    if (typeof window.sbClient.channel === 'function') {
-      rtChannel = window.sbClient
-        .channel('sk-appointments-realtime')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, () => {
-          if (backdropEl.classList.contains('open') && !isSaving) {
-            loadAppointments();
+    const onMonthYearChange = () => {
+      const y = Number($('agendaYear')?.value);
+      const m = $('agendaMonth')?.value;
+      if (!Number.isInteger(y) || y < 1900 || y > 9999 || !m) {
+        if ($('agendaStatus')) $('agendaStatus').textContent = 'Informe um ano de 1900 a 9999.';
+        return;
+      }
+      setMonth(String(y).padStart(4, '0') + '-' + m);
+      selected = month + '-01';
+      resetEditor();
+      syncAgenda();
+    };
+    if ($('agendaYear')) $('agendaYear').onchange = onMonthYearChange;
+    if ($('agendaMonth')) $('agendaMonth').onchange = onMonthYearChange;
+
+    if ($('agendaToday')) {
+      $('agendaToday').onclick = () => {
+        selected = localDay(new Date());
+        setMonth(selected.slice(0, 7));
+        resetEditor();
+        syncAgenda();
+      };
+    }
+
+    if ($('agendaOwner')) {
+      $('agendaOwner').onchange = () => {
+        renderCalendar();
+        renderDay();
+      };
+    }
+
+    if ($('appointmentCancel')) {
+      $('appointmentCancel').onclick = resetEditor;
+    }
+
+    if ($('appointmentForm')) {
+      $('appointmentForm').onsubmit = async event => {
+        event.preventDefault();
+        if (saving || !currentRole()) return;
+        saving = true;
+        $('appointmentSave').disabled = true;
+        if ($('agendaStatus')) $('agendaStatus').textContent = 'Salvando compromisso…';
+
+        const id = $('appointmentId').value;
+        const payload = {
+          day: $('appointmentDay').value,
+          time: $('appointmentTime').value,
+          priority: $('appointmentPriority').value,
+          body: $('appointmentBody').value.trim()
+        };
+
+        try {
+          if (!payload.day || !payload.time || !payload.body) {
+            throw new Error('Preencha data, horário e descrição do compromisso.');
           }
-        })
-        .subscribe();
-    }
-    if (!pollTimer) {
-      pollTimer = setInterval(() => {
-        if (backdropEl.classList.contains('open') && !document.hidden && !isSaving) {
-          loadAppointments();
+          const saved = id ? await updateAppointment(id, payload) : await createAppointment(payload);
+          selected = payload.day;
+          setMonth(selected.slice(0, 7));
+          resetEditor();
+          await syncAgenda();
+          if (saved && $('agendaStatus')) $('agendaStatus').textContent = 'Compromisso salvo na agenda do setor.';
+        } catch (e) {
+          if ($('agendaStatus')) $('agendaStatus').textContent = e.message || 'Erro ao salvar compromisso.';
+        } finally {
+          saving = false;
+          $('appointmentSave').disabled = false;
         }
-      }, 15000);
+      };
     }
   }
 
-  function openAgendaModal() {
-    const r = getRole();
-    subtitleEl.textContent = isPostSalesRole(r)
-      ? 'Agenda do setor de Pós-vendas · Sincronizada em tempo real'
-      : 'Agenda de compromissos · Sincronizada em tempo real';
-
-    const curYM = toLocalDay(new Date()).slice(0, 7);
-    if (!activeMonth) activeMonth = curYM;
-    setMonthYear(activeMonth);
-    if (!selectedDay || !selectedDay.startsWith(activeMonth)) {
-      selectedDay = `${activeMonth}-01`;
+  function onRoleChange() {
+    appointments = [];
+    selected = localDay(new Date());
+    month = selected.slice(0, 7);
+    resetEditor();
+    updateScopeText();
+    if ($('agendaDialog')?.open) {
+      if (!currentRole()) $('agendaDialog').close();
+      else syncAgenda();
+    } else if (currentRole()) {
+      syncAgenda().catch(() => {});
     }
-    resetForm(selectedDay);
-    backdropEl.classList.add('open');
-    loadAppointments();
-    startRealtimeSync();
   }
 
-  function closeAgendaModal() {
-    backdropEl.classList.remove('open');
-  }
+  window.addEventListener('account-role-change', onRoleChange);
+  window.addEventListener('chat-role-change', onRoleChange);
+  document.addEventListener('DOMContentLoaded', () => {
+    bindEvents();
+    if (currentRole()) syncAgenda().catch(() => {});
+  });
+  setInterval(() => {
+    if (currentRole() && $('agendaDialog')?.open && !document.hidden && !saving) {
+      syncAgenda().catch(() => {});
+    }
+  }, 30000);
 
-  openBtn.onclick = openAgendaModal;
-  closeBtn.onclick = closeAgendaModal;
-  backdropEl.onclick = (e) => {
-    if (e.target === backdropEl) closeAgendaModal();
+  window.agendaModule = {
+    sync: syncAgenda,
+    getSector: currentSector,
+    getAppointments: visibleAppointments
   };
-  logoutBtn.onclick = () => {
-    if (typeof window.logout === 'function') window.logout();
-  };
-
-  function syncSessionUI() {
-    const r = getRole();
-    const acc = getAccount();
-    const loggedIn = Boolean(r);
-    barEl.hidden = !loggedIn;
-    if (!loggedIn) {
-      closeAgendaModal();
-      accountInfoEl.textContent = '';
-      return;
-    }
-    const roleLabel = ROLE_TITLES[r] || r;
-    const accName = acc?.name || acc?.email || 'Usuário';
-    accountInfoEl.textContent = `${accName} · ${roleLabel}`;
-  }
-
-  window.addEventListener('account-role-change', syncSessionUI);
-  window.addEventListener('chat-role-change', syncSessionUI);
-  document.addEventListener('DOMContentLoaded', syncSessionUI);
-  setTimeout(syncSessionUI, 300);
 })();
