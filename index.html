@@ -40,12 +40,12 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            background: rgba(15, 23, 42, 0.92);
+            background: transparent !important;
             color: #f8fafc;
-            border: 1px solid #475569;
-            border-radius: 12px;
-            padding: 6px 10px;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+            border: none !important;
+            border-radius: 0 !important;
+            padding: 0 !important;
+            box-shadow: none !important;
             pointer-events: auto;
         }
         #orgAgendaLeft {
@@ -58,7 +58,6 @@
             border: none !important;
             box-shadow: none !important;
             padding: 0 !important;
-            border-radius: 0 !important;
         }
         #orgAgendaLeft #agendaOpen {
             display: inline-flex !important;
@@ -70,7 +69,7 @@
             background: #f59e0b !important;
             color: #0f172a !important;
             font-weight: 700 !important;
-            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25) !important;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
         }
         #orgAgendaLeft #agendaOpen i {
             font-size: 18px !important;
@@ -81,6 +80,14 @@
             right: 16px !important;
             left: auto !important;
             z-index: 66 !important;
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+        #orgAccountRight #accountLabel,
+        #orgAccountRight #usersOpen {
+            display: none !important;
         }
         .organization-nav button {
             background: #f59e0b;
@@ -762,7 +769,7 @@
                 const userId = rest.split('?')[0];
                 if (method === 'GET') {
                     let rows = [];
-                    for (const tbl of ['profiles', 'perfis', 'app_users']) {
+                    for (const tbl of ['profiles', 'app_users']) {
                         const { data, error } = await sbClient.from(tbl).select('*');
                         if (!error && Array.isArray(data)) {
                             rows = rows.concat(data);
@@ -774,7 +781,7 @@
                             id: String(u.id || u.user_id || u.email || ''),
                             name: extractProfileName(u, 'Usuário'),
                             email: u.email || '',
-                            role: extractProfileRole(u, 'vendedor'),
+                            role: extractProfileRole(u, ''),
                             platform: u.platform || '',
                             active: u.active !== false && u.ativo !== false
                         }))
@@ -783,16 +790,6 @@
                             seen.add(u.id);
                             return true;
                         });
-                    if (sbAccount && sbAccount.id && !seen.has(String(sbAccount.id))) {
-                        list.unshift({
-                            id: String(sbAccount.id),
-                            name: sbAccount.name || sbAccount.email || 'Usuário',
-                            email: sbAccount.email || '',
-                            role: (sbAccount.role || 'vendedor').toLowerCase(),
-                            platform: '',
-                            active: true
-                        });
-                    }
                     return list;
                 }
                 if (method === 'PATCH' && userId) {

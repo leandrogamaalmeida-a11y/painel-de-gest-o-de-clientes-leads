@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><button type="button" id="usersOpen" hidden>Usuários</button><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
+  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -63,10 +63,10 @@
   window.refreshOwnerOptions = (selectedDesigners = []) => {
     const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
     const designers = users
-      .filter(u => ['projetista', 'designer'].includes(String(u.role || '').trim().toLowerCase()) && u.active !== false)
+      .filter(u => ['projetista', 'designer', 'projetistas'].includes(String(u.role || '').trim().toLowerCase()) && u.active !== false)
       .map(u => [u.id, u.name]);
     fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
-    fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado no Supabase']]);
+    fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado na tabela perfis']]);
     const container = $('projetistaInput');
     if (container && selectedIds.size) {
       container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -81,7 +81,7 @@
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
     const sellers = users
-      .filter(u => ['vendedor', 'seller'].includes(String(u.role || '').trim().toLowerCase()))
+      .filter(u => ['vendedor', 'seller', 'vendedores'].includes(String(u.role || '').trim().toLowerCase()))
       .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
     const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
     fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
@@ -120,10 +120,42 @@
   }
   async function loadUsers() {
     const gen = generation;
-    const list = await endpoint('GET','users');
+    let list = [];
+    try {
+      list = await endpoint('GET','users');
+    } catch (_) {
+      list = [];
+    }
+    if (!Array.isArray(list) || list.length === 0) {
+      if (window.sbClient) {
+        let rows = [];
+        for (const tbl of ['profiles', 'app_users']) {
+          const { data, error } = await window.sbClient.from(tbl).select('*');
+          if (!error && Array.isArray(data)) rows = rows.concat(data);
+        }
+        const seen = new Set();
+        list = rows
+          .map(u => ({
+            id: String(u.id || u.user_id || u.email || ''),
+            name: String(u.name ?? u.nome ?? u.full_name ?? u.email?.split('@')[0] ?? 'Usuário').trim(),
+            email: u.email || '',
+            role: String(u.role ?? u['função'] ?? u.funcao ?? u.cargo ?? '').trim().toLowerCase(),
+            platform: u.platform || '',
+            active: u.active !== false && u.ativo !== false
+          }))
+          .filter(u => {
+            if (!u.id || seen.has(u.id)) return false;
+            seen.add(u.id);
+            return true;
+          });
+      }
+    }
     if (gen !== generation) return;
-    users = list; renderUsers(); updateDirectory();
+    users = Array.isArray(list) ? list : [];
+    renderUsers();
+    updateDirectory();
   }
+  window.getLoadedUsers = () => users;
   window.ensureUsersLoaded = async () => {
     const activeRole = role || window.role;
     if (activeRole) {
@@ -177,7 +209,7 @@
   function handleRoleSync() {
     if (!$('userRole')) return;
     for (const option of $('userRole').options) option.disabled = role === 'admin_pos_vendas' && !['pos_vendas','admin_pos_vendas'].includes(option.value);
-    if ($('usersOpen')) $('usersOpen').hidden = !['admin','admin_pos_vendas'].includes(role);
+    if ($('usersOpen')) $('usersOpen').hidden = true;
     if ($('usersIntro')) $('usersIntro').textContent = role === 'admin_pos_vendas' ? 'Gerencie as contas de pós-vendas. Os clientes fechados e o acompanhamento são compartilhados somente com este setor.' : 'Gerencie as contas de vendas e crie acessos para pós-vendas. O acompanhamento de pós-vendas fica restrito ao próprio setor.';
     generation++; requestId++; users=[]; appointments=[]; updateDirectory();
     root.hidden = !role;
