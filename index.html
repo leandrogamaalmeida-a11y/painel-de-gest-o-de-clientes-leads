@@ -510,6 +510,18 @@
         let sbRole = 'admin';
         let sbAccount = null;
 
+        function extractProfileRole(row, fallback = 'vendedor') {
+            if (!row) return fallback;
+            const raw = row.role ?? row['função'] ?? row.funcao ?? row.cargo ?? fallback;
+            return String(raw || fallback).trim().toLowerCase();
+        }
+
+        function extractProfileName(row, fallback = 'Usuário') {
+            if (!row) return fallback;
+            const raw = row.name ?? row.nome ?? row.full_name ?? row.email ?? fallback;
+            return String(raw || fallback).trim();
+        }
+
         async function resolveSupabaseAccount(user) {
             if (!user) {
                 sbUser = null;
@@ -522,18 +534,10 @@
             let nameFromDb = user.user_metadata?.name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuário';
             try {
                 if (sbClient) {
-                    const { data } = await sbClient.from('profiles').select('id, email, role, name, active').eq('id', user.id).maybeSingle();
-                    if (data?.role) roleFromDb = data.role;
-                    if (data?.name) nameFromDb = data.name;
-                    if (!data && user.email) {
-                        const upsertPayload = {
-                            id: user.id,
-                            email: user.email,
-                            name: nameFromDb,
-                            role: roleFromDb,
-                            active: true
-                        };
-                        await sbClient.from('profiles').upsert(upsertPayload, { onConflict: 'id' }).catch(() => {});
+                    const { data } = await sbClient.from('profiles').select('*').eq('id', user.id).maybeSingle();
+                    if (data) {
+                        roleFromDb = extractProfileRole(data, roleFromDb);
+                        nameFromDb = extractProfileName(data, nameFromDb);
                     }
                 }
             } catch (_) {}
@@ -684,20 +688,21 @@
                     let rows = [];
                     const { data, error } = await sbClient.from('profiles').select('*');
                     if (!error && Array.isArray(data)) {
-                        rows = data;
-                    } else {
-                        const { data: appData, error: appErr } = await sbClient.from('app_users').select('*');
-                        if (!appErr && Array.isArray(appData)) rows = appData;
+                        rows = rows.concat(data);
+                    }
+                    const { data: appData, error: appErr } = await sbClient.from('app_users').select('*');
+                    if (!appErr && Array.isArray(appData)) {
+                        rows = rows.concat(appData);
                     }
                     const seen = new Set();
                     const list = rows
                         .map(u => ({
                             id: String(u.id || u.user_id || u.email || ''),
-                            name: u.name || u.full_name || u.email || 'Usuário',
+                            name: extractProfileName(u, 'Usuário'),
                             email: u.email || '',
-                            role: (u.role || 'vendedor').toLowerCase(),
+                            role: extractProfileRole(u, 'vendedor'),
                             platform: u.platform || '',
-                            active: u.active !== false
+                            active: u.active !== false && u.ativo !== false
                         }))
                         .filter(u => {
                             if (!u.id || seen.has(u.id)) return false;
