@@ -30,6 +30,9 @@
             justify-content: space-between;
             gap: 8px;
             padding: 10px 14px;
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
             pointer-events: none;
             font-size: 12px;
         }
@@ -412,7 +415,7 @@
                 <h3 id="modalTitle" class="font-bold text-lg"><i class="fa-solid fa-user-plus mr-2 text-amber-400"></i>Novo Cliente / Lead</h3>
                 <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-white text-lg transition-colors cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <form id="leadForm" onsubmit="saveLead(event)" class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto"><label id="leadOwnerField" class="manager-only md:col-span-2 text-xs font-semibold text-slate-700 uppercase">Vendedor Responsável pelo Cliente<select id="leadOwner" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 mt-1 text-sm font-normal text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none"><option value="">Administração</option></select></label>
+            <form id="leadForm" onsubmit="saveLead(event)" class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto"><label id="leadOwnerField" hidden class="md:col-span-2 text-xs font-semibold text-slate-700 uppercase">Vendedor Responsável pelo Cliente<select id="leadOwner" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 mt-1 text-sm font-normal text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none"><option value="">Administração</option></select></label>
                 <input type="hidden" id="leadId">
                 
                 <div>
@@ -577,10 +580,21 @@
         let sbRole = 'admin';
         let sbAccount = null;
 
+        function normalizeRoleKey(rawRole, fallback = 'vendedor') {
+            const cleaned = String(rawRole || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+            if (!cleaned) return fallback;
+            if (cleaned.includes('pos') && cleaned.includes('admin')) return 'admin_pos_vendas';
+            if (cleaned.includes('pos')) return 'pos_vendas';
+            if (cleaned.includes('admin') || cleaned === 'administracao') return 'admin';
+            if (cleaned.includes('projet') || cleaned.includes('design')) return 'projetista';
+            if (cleaned.includes('vend') || cleaned === 'seller') return 'vendedor';
+            return cleaned;
+        }
+
         function extractProfileRole(row, fallback = 'vendedor') {
             if (!row) return fallback;
             const raw = row.role ?? row['função'] ?? row.funcao ?? row.cargo ?? fallback;
-            return String(raw || fallback).trim().toLowerCase();
+            return normalizeRoleKey(raw, fallback);
         }
 
         function extractProfileName(row, fallback = 'Usuário') {
@@ -597,7 +611,7 @@
                 return null;
             }
             sbUser = user;
-            let roleFromDb = user.app_metadata?.role || user.user_metadata?.role || 'vendedor';
+            let roleFromDb = normalizeRoleKey(user.app_metadata?.role || user.user_metadata?.role || 'vendedor', 'vendedor');
             let nameFromDb = user.user_metadata?.name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuário';
             try {
                 if (sbClient) {
@@ -930,12 +944,13 @@
 
         function setRole(r) {
             sessionGeneration++;
-            role = r;
-            window.role = r;
+            const normalized = r ? normalizeRoleKey(r, r) : null;
+            role = normalized;
+            window.role = normalized;
             window.currentAccount = currentAccount;
-            document.body.classList.toggle('role-admin', r === 'admin' || r === 'vendedor');
-            document.body.classList.toggle('role-manager', r === 'admin' || r === 'admin_pos_vendas');
-            document.body.classList.toggle('role-projetista', r === 'projetista');
+            document.body.classList.toggle('role-admin', normalized === 'admin' || normalized === 'vendedor');
+            document.body.classList.toggle('role-manager', normalized === 'admin' || normalized === 'admin_pos_vendas');
+            document.body.classList.toggle('role-projetista', normalized === 'projetista');
             window.dispatchEvent(new Event('account-role-change'));
             window.dispatchEvent(new Event('chat-role-change'));
             window.configurePostSales?.();
@@ -1260,6 +1275,58 @@
         function escapeHTML(value) {
             return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
+        function getKnownUsersList() {
+            const list = [];
+            if (typeof window.getLoadedUsers === 'function') {
+                const u = window.getLoadedUsers();
+                if (Array.isArray(u)) list.push(...u);
+            }
+            if (Array.isArray(window._cachedProfiles)) {
+                list.push(...window._cachedProfiles);
+            }
+            if (currentAccount) {
+                list.push(currentAccount);
+            }
+            return list;
+        }
+
+        function resolveLeadDesignersText(lead) {
+            if (!lead) return '-';
+            if (Array.isArray(lead.designers) && lead.designers.length) {
+                const names = lead.designers
+                    .map(d => typeof d === 'string' ? d : (d?.name || d?.nome || ''))
+                    .map(s => String(s || '').trim())
+                    .filter(Boolean);
+                if (names.length) return names.join(', ');
+            }
+            if (lead.projetista && String(lead.projetista).trim()) {
+                return String(lead.projetista).trim();
+            }
+            const ids = leadDesignerIds(lead);
+            if (ids.length) {
+                const known = getKnownUsersList();
+                const resolved = ids.map(id => {
+                    const found = known.find(u => String(u.id || u.user_id || '') === String(id));
+                    return found?.name || found?.nome || '';
+                }).filter(Boolean);
+                if (resolved.length) return resolved.join(', ');
+            }
+            return '-';
+        }
+
+        function resolveLeadSellerText(lead) {
+            if (!lead) return 'Administração';
+            if (lead.owner_name && String(lead.owner_name).trim()) {
+                return String(lead.owner_name).trim();
+            }
+            if (lead.owner_id) {
+                const known = getKnownUsersList();
+                const found = known.find(u => String(u.id || u.user_id || '') === String(lead.owner_id));
+                if (found?.name || found?.nome) return found.name || found.nome;
+            }
+            return 'Administração';
+        }
+
         function renderTable() {
             if (['pos_vendas','admin_pos_vendas'].includes(role)) return window.renderPostSales?.();
             window.refreshOriginOptions?.();
@@ -1273,9 +1340,13 @@
             const originVal = document.getElementById('originFilter').value;
 
             const filtered = leads.filter(item => {
+                const resolvedProjText = resolveLeadDesignersText(item).toLowerCase();
+                const resolvedSellerText = resolveLeadSellerText(item).toLowerCase();
                 const matchSearch = (item.cliente && item.cliente.toLowerCase().includes(searchVal)) ||
                                     (item.projeto && item.projeto.toLowerCase().includes(searchVal)) ||
-                                    (item.projetista && item.projetista.toLowerCase().includes(searchVal));
+                                    (item.projetista && item.projetista.toLowerCase().includes(searchVal)) ||
+                                    resolvedProjText.includes(searchVal) ||
+                                    resolvedSellerText.includes(searchVal);
                 const matchStatus = statusVal === "" || item.condicao === statusVal;
                 const matchOrigin = originVal === "" || item.origem === originVal;
                 return matchSearch && matchStatus && matchOrigin;
@@ -1308,7 +1379,7 @@
                 const tr = document.createElement('tr');
                 tr.className = rowClass;
                 tr.innerHTML = `
-                    <td class="py-2 px-1.5 font-bold text-slate-900">${item.cliente || ''}<small class="block text-slate-500 font-normal">${item.owner_name || 'Administração'}</small></td>
+                    <td class="py-2 px-1.5 font-bold text-slate-900">${item.cliente || ''}<small class="block text-slate-500 font-normal">Vendedor: ${escapeHTML(resolveLeadSellerText(original))}</small></td>
                     <td class="py-2 px-1.5 whitespace-nowrap">
                         <div class="flex items-center gap-2">
                             <span class="font-medium text-slate-800">${item.contato || '-'}</span>
@@ -1320,7 +1391,7 @@
                     <td class="py-2 px-1.5">${getTipoBadge(item.tipo)}</td>
                     <td class="py-2 px-1.5">${origemDisplay}</td>
                     <td class="py-2 px-1.5 text-center">${getStatusBadge(item.condicao)}</td>
-                    <td class="py-2 px-1.5 font-semibold text-slate-800">${item.projetista || '-'}${item.designResponsibilities && leadDesignerIds(item).length > 1 ? `<details class="mt-1 text-xs font-normal"><summary class="cursor-pointer text-amber-800">Divisão do projeto</summary><p class="mt-1 whitespace-pre-wrap break-words">${item.designResponsibilities}</p></details>` : ''}</td>
+                    <td class="py-2 px-1.5 font-semibold text-slate-800">${escapeHTML(resolveLeadDesignersText(original))}${item.designResponsibilities && leadDesignerIds(item).length > 1 ? `<details class="mt-1 text-xs font-normal"><summary class="cursor-pointer text-amber-800">Divisão do projeto</summary><p class="mt-1 whitespace-pre-wrap break-words">${item.designResponsibilities}</p></details>` : ''}</td>
                     <td class="py-2 px-1.5 whitespace-nowrap">${getApresentacaoBadge(item.apresentacaoModo, item.apresentacaoData)}</td>
                     <td class="py-2 px-1.5 bg-amber-50/70 text-amber-900 font-medium text-[11px] italic min-w-[140px] max-w-[220px] break-words">${item.obs || '-'}</td>
                     <td class="py-2 px-1.5 text-slate-700 font-medium">${item.investimento || '-'}</td>
@@ -1402,10 +1473,16 @@
             window.refreshOriginOptions?.();
             window.refreshOwnerOptions?.([]);
             const ownerField = document.getElementById('leadOwnerField');
-            const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+            const isSalesAdmin = normalizeRoleKey(role || window.role, '') === 'admin';
             if (ownerField) {
+                ownerField.hidden = !isSalesAdmin;
                 ownerField.classList.toggle('hidden', !isSalesAdmin);
-                ownerField.style.display = isSalesAdmin ? '' : 'none';
+                ownerField.style.display = isSalesAdmin ? 'block' : 'none';
+            }
+            const projField = document.getElementById('projetistaFieldset');
+            if (projField) {
+                projField.hidden = false;
+                projField.style.display = '';
             }
             const leadId = document.getElementById('leadId');
             if (leadId) leadId.value = '';
@@ -1561,10 +1638,16 @@
             try { await api('GET', '', undefined, '/api/users'); } catch (_) {}
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             const ownerField = document.getElementById('leadOwnerField');
-            const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+            const isSalesAdmin = normalizeRoleKey(role || window.role, '') === 'admin';
             if (ownerField) {
+                ownerField.hidden = !isSalesAdmin;
                 ownerField.classList.toggle('hidden', !isSalesAdmin);
-                ownerField.style.display = isSalesAdmin ? '' : 'none';
+                ownerField.style.display = isSalesAdmin ? 'block' : 'none';
+            }
+            const projField = document.getElementById('projetistaFieldset');
+            if (projField) {
+                projField.hidden = false;
+                projField.style.display = '';
             }
             window.refreshOwnerOptions?.(lead.designers || leadDesignerIds(lead).map(id => ({id, name: lead.projetista || 'Projetista'})));
             document.getElementById('leadOwner').value = lead.owner_id || '';
