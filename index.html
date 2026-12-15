@@ -85,7 +85,6 @@
             box-shadow: none !important;
             padding: 0 !important;
         }
-        #orgAccountRight #accountLabel,
         #orgAccountRight #usersOpen {
             display: none !important;
         }
@@ -790,6 +789,7 @@
                             seen.add(u.id);
                             return true;
                         });
+                    window._cachedProfiles = list;
                     return list;
                 }
                 if (method === 'PATCH' && userId) {
@@ -1385,6 +1385,7 @@
             if (!isAdmin()) return;
             const form = document.getElementById('leadForm');
             if (form) form.reset();
+            try { await api('GET', '', undefined, '/api/users'); } catch (_) {}
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             window.refreshOriginOptions?.();
             window.refreshOwnerOptions?.([]);
@@ -1545,6 +1546,7 @@
             const lead = globalLeads.find(l => l.id === id);
             if (!lead) return;
 
+            try { await api('GET', '', undefined, '/api/users'); } catch (_) {}
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             const ownerField = document.getElementById('leadOwnerField');
             const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());

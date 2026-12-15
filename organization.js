@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><button type="button" id="accountLogout">Sair</button></div>`;
+  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -60,13 +60,18 @@
     }
   }
 
+  function normRole(r) {
+    return String(r || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+  }
+
   window.refreshOwnerOptions = (selectedDesigners = []) => {
+    const sourceUsers = (Array.isArray(users) && users.length) ? users : (Array.isArray(window._cachedProfiles) ? window._cachedProfiles : []);
     const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
-    const designers = users
-      .filter(u => ['projetista', 'designer', 'projetistas'].includes(String(u.role || '').trim().toLowerCase()) && u.active !== false)
+    const designers = sourceUsers
+      .filter(u => ['projetista', 'designer', 'projetistas'].includes(normRole(u.role)) && u.active !== false)
       .map(u => [u.id, u.name]);
     fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
-    fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado na tabela perfis']]);
+    fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado']]);
     const container = $('projetistaInput');
     if (container && selectedIds.size) {
       container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -80,13 +85,13 @@
       }
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
-    const sellers = users
-      .filter(u => ['vendedor', 'seller', 'vendedores'].includes(String(u.role || '').trim().toLowerCase()))
+    const sellers = sourceUsers
+      .filter(u => ['vendedor', 'seller', 'vendedores'].includes(normRole(u.role)))
       .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
     const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
     fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
-    const activeRole = role || window.role;
-    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(activeRole || '').toLowerCase());
+    const activeRole = normRole(role || window.role);
+    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(activeRole);
     if ($('leadOwnerField')) {
       $('leadOwnerField').classList.toggle('hidden', !isSalesAdmin);
       $('leadOwnerField').style.display = isSalesAdmin ? '' : 'none';
@@ -152,6 +157,7 @@
     }
     if (gen !== generation) return;
     users = Array.isArray(list) ? list : [];
+    window._cachedProfiles = users;
     renderUsers();
     updateDirectory();
   }
