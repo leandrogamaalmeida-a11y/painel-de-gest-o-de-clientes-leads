@@ -21,9 +21,20 @@
         body { font-family: 'Inter', sans-serif; }
         .organization-nav {
             position: fixed;
-            top: 12px;
-            right: 12px;
+            top: 0;
+            left: 0;
+            right: 0;
             z-index: 65;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 14px;
+            pointer-events: none;
+            font-size: 12px;
+        }
+        .organization-nav[hidden] { display: none !important; }
+        .org-nav-group {
             display: flex;
             align-items: center;
             gap: 8px;
@@ -32,10 +43,9 @@
             border: 1px solid #475569;
             border-radius: 12px;
             padding: 6px 10px;
-            font-size: 12px;
             box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+            pointer-events: auto;
         }
-        .organization-nav[hidden] { display: none !important; }
         .organization-nav button {
             background: #f59e0b;
             color: #0f172a;
@@ -875,11 +885,12 @@
             window.role = r;
             window.currentAccount = currentAccount;
             document.body.classList.toggle('role-admin', r === 'admin' || r === 'vendedor');
-            document.body.classList.toggle('role-manager', r === 'admin');
+            document.body.classList.toggle('role-manager', r === 'admin' || r === 'admin_pos_vendas');
             document.body.classList.toggle('role-projetista', r === 'projetista');
             window.dispatchEvent(new Event('account-role-change'));
             window.dispatchEvent(new Event('chat-role-change'));
             window.configurePostSales?.();
+            setTimeout(() => window.enhancePostSalesUI?.(), 50);
         }
 
         function showLogin(msg) {
@@ -1180,7 +1191,7 @@
         }
 
         function getLeadsForCurrentPeriod() {
-            const owner = role === 'admin' ? document.getElementById('sellerFilter')?.value || '' : '';
+            const owner = ['admin', 'admin_pos_vendas'].includes(role) ? document.getElementById('sellerFilter')?.value || '' : '';
             const designer = document.getElementById('designerFilter')?.value || '';
             const uid = currentAccount?.id || '';
             return globalLeads.filter(l => {
@@ -1575,6 +1586,76 @@
             if (originFilter) originFilter.value = '';
             renderTable();
         }
+
+
+        // Garante exibição de Projetista + Vendedor e exclusão apenas para admin no Pós-Vendas
+        window.enhancePostSalesUI = function() {
+            if (!['pos_vendas', 'admin_pos_vendas'].includes(role)) return;
+            const isPostAdmin = role === 'admin_pos_vendas' || role === 'admin';
+            const table = document.querySelector('#tableBody')?.closest('table');
+            if (table) {
+                const headers = [...table.querySelectorAll('thead th')];
+                const hasRespCol = headers.some(th => /respons[aá]veis|projetista.*vendedor/i.test(th.textContent || ''));
+                if (!hasRespCol && headers.length > 0) {
+                    const th = document.createElement('th');
+                    th.className = 'py-2 px-1.5';
+                    th.textContent = 'Projetista / Vendedor';
+                    const insertIdx = Math.min(4, headers.length);
+                    headers[insertIdx]?.before(th);
+                }
+                const rows = table.querySelectorAll('tbody tr');
+                rows.forEach(tr => {
+                    const cells = [...tr.children];
+                    if (cells.length < 3) return;
+                    const rowText = tr.textContent || '';
+                    const matchedLead = globalLeads.find(l => l.cliente && rowText.toUpperCase().includes(String(l.cliente).toUpperCase()));
+                    const designerName = matchedLead?.projetista || (Array.isArray(matchedLead?.designers) ? matchedLead.designers.map(d => d.name).join(', ') : '') || '-';
+                    const sellerName = matchedLead?.owner_name || 'Administração';
+
+                    if (!tr.querySelector('.ps-resp-cell')) {
+                        const td = document.createElement('td');
+                        td.className = 'ps-resp-cell py-2 px-1.5 text-xs';
+                        td.innerHTML = `<div><span class="font-semibold text-slate-800">Proj.:</span> ${escapeHTML(designerName)}</div><div class="text-slate-600"><span class="font-semibold">Vend.:</span> ${escapeHTML(sellerName)}</div>`;
+                        const insertIdx = Math.min(4, cells.length);
+                        cells[insertIdx]?.before(td);
+                    }
+
+                    const lastCell = tr.lastElementChild;
+                    if (lastCell) {
+                        const existingDelBtn = lastCell.querySelector('.ps-admin-delete-btn');
+                        if (!isPostAdmin) {
+                            lastCell.querySelectorAll('button').forEach(btn => {
+                                if (/excluir|apagar|remover|trash/i.test(btn.textContent || '') || btn.querySelector('.fa-trash, .fa-trash-can')) {
+                                    btn.remove();
+                                }
+                            });
+                            if (existingDelBtn) existingDelBtn.remove();
+                        } else if (!existingDelBtn && matchedLead?.id) {
+                            const hasDelete = [...lastCell.querySelectorAll('button')].some(b => /excluir|apagar|remover/i.test(b.textContent || '') || b.querySelector('.fa-trash, .fa-trash-can'));
+                            if (!hasDelete) {
+                                const delBtn = document.createElement('button');
+                                delBtn.type = 'button';
+                                delBtn.className = 'ps-admin-delete-btn p-1 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg transition-colors ml-1 cursor-pointer';
+                                delBtn.title = 'Excluir cliente';
+                                delBtn.innerHTML = '<i class="fa-solid fa-trash-can"></i> Excluir';
+                                delBtn.onclick = () => {
+                                    if (typeof window.deletePostSales === 'function') window.deletePostSales(matchedLead.id);
+                                    else deleteLead(matchedLead.id);
+                                };
+                                lastCell.append(delBtn);
+                            }
+                        }
+                    }
+                });
+            }
+        };
+
+        const _origRenderTable = renderTable;
+        renderTable = function(...args) {
+            const res = _origRenderTable.apply(this, args);
+            setTimeout(() => window.enhancePostSalesUI?.(), 30);
+            return res;
+        };
 
         window.onload = function() {
             restorePeriod();

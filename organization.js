@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<button type="button" id="agendaOpen"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Agenda</button><button type="button" id="usersOpen" hidden>Usuários</button><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button>`;
+  root.innerHTML = `<div class="org-nav-group"><button type="button" id="agendaOpen"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Agenda</button></div><div class="org-nav-group"><button type="button" id="usersOpen" hidden>Usuários</button><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -71,7 +71,8 @@
       });
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
-    fillSelect($('leadOwner'), users.filter(u => u.role === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]), [['', 'Administração']]);
+    const sellers = users.filter(u => u.role === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
+    fillSelect($('leadOwner'), sellers, [['', 'Administração']]);
   };
   window.refreshOriginOptions = (savedOrigin) => {
     const select = $('origemInput');
