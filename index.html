@@ -5,10 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PAINEL DE GESTÃO DE CLIENTES E LEADS - Styllo Kaza</title>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-    <script src="/organization.js" defer></script>
-    <script src="/post-sales.js" defer></script>
-    <script src="/contracts.js" defer></script>
-    <link rel="stylesheet" href="/organization.css">
+    <script src="organization.js" defer></script>
+    <script src="post-sales.js" defer></script>
+    <script src="contracts.js" defer></script>
+    <script src="chat.js" defer></script>
+    <link rel="stylesheet" href="organization.css">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- FontAwesome Icons -->
@@ -598,6 +599,111 @@
                 if (error) throw error;
                 return updated;
             }
+            if (fullUrl === '/api/me') {
+                const acc = await window.identity.getUser();
+                if (!acc) {
+                    const err = new Error('Não autorizado');
+                    err.status = 401;
+                    throw err;
+                }
+                return acc;
+            }
+            if (fullUrl && fullUrl.startsWith('/api/users')) {
+                const rest = fullUrl.replace('/api/users', '').replace(/^\//, '');
+                const userId = rest.split('?')[0];
+                if (method === 'GET') {
+                    const { data, error } = await sbClient.from('profiles').select('*');
+                    if (error) {
+                        const { data: appData, error: appErr } = await sbClient.from('app_users').select('*');
+                        if (appErr) return [];
+                        return (appData || []).map(u => ({ ...u, active: u.active !== false }));
+                    }
+                    return (data || []).map(u => ({
+                        id: u.id,
+                        name: u.name || u.email || 'Usuário',
+                        email: u.email || '',
+                        role: u.role || 'vendedor',
+                        platform: u.platform || '',
+                        active: u.active !== false
+                    }));
+                }
+                if (method === 'PATCH' && userId) {
+                    const patch = {};
+                    if (body && typeof body.active === 'boolean') patch.active = body.active;
+                    if (body && body.name) patch.name = body.name;
+                    if (body && body.role) patch.role = body.role;
+                    if (body && body.platform !== undefined) patch.platform = body.platform;
+                    const { error } = await sbClient.from('profiles').update(patch).eq('id', userId);
+                    if (error) throw error;
+                    return { message: 'Usuário atualizado.' };
+                }
+                if (method === 'POST') {
+                    return { message: 'Para criar contas de login, cadastre o usuário em Authentication > Users no Supabase e defina o perfil em profiles.' };
+                }
+                if (method === 'DELETE' && userId) {
+                    const { error } = await sbClient.from('profiles').delete().eq('id', userId);
+                    if (error) throw error;
+                    return { message: 'Perfil removido.' };
+                }
+                return {};
+            }
+            if (fullUrl && fullUrl.startsWith('/api/appointments')) {
+                const rest = fullUrl.replace('/api/appointments', '');
+                const [pathPart, queryPart] = rest.split('?');
+                const apptId = decodeURIComponent((pathPart || '').replace(/^\//, ''));
+                const params = new URLSearchParams(queryPart || '');
+                const monthFilter = params.get('month');
+
+                if (method === 'GET') {
+                    let q = sbClient.from('appointments').select('*');
+                    if (monthFilter) q = q.gte('day', monthFilter + '-01').lte('day', monthFilter + '-31');
+                    const { data, error } = await q.order('day', { ascending: true }).order('time', { ascending: true });
+                    if (error) throw error;
+                    return (data || []).map(a => ({
+                        id: a.id,
+                        day: a.day,
+                        time: a.time || '09:00',
+                        priority: a.priority || 'normal',
+                        body: a.body || '',
+                        owner_id: a.owner_id || currentAccount?.id || '',
+                        owner_name: a.owner_name || currentAccount?.name || 'Equipe',
+                        owner_role: a.owner_role || role || 'vendedor',
+                        stage_lead_id: a.stage_lead_id || null
+                    }));
+                }
+                if (method === 'POST') {
+                    const row = {
+                        id: 'appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+                        day: body.day,
+                        time: body.time,
+                        priority: body.priority || 'normal',
+                        body: body.body,
+                        owner_id: currentAccount?.id || null,
+                        owner_name: currentAccount?.name || 'Equipe',
+                        owner_role: role || 'vendedor'
+                    };
+                    const { error } = await sbClient.from('appointments').insert(row);
+                    if (error) throw error;
+                    return row;
+                }
+                if (method === 'PUT' && apptId) {
+                    const patch = {
+                        day: body.day,
+                        time: body.time,
+                        priority: body.priority || 'normal',
+                        body: body.body
+                    };
+                    const { error } = await sbClient.from('appointments').update(patch).eq('id', apptId);
+                    if (error) throw error;
+                    return { id: apptId, ...patch };
+                }
+                if (method === 'DELETE' && apptId) {
+                    const { error } = await sbClient.from('appointments').delete().eq('id', apptId);
+                    if (error) throw error;
+                    return { ok: true };
+                }
+                return {};
+            }
             if (method === 'DELETE' && cleanId) {
                 const { error } = await sbClient.from('leads').delete().eq('id', cleanId);
                 if (error) throw error;
@@ -652,6 +758,7 @@
             document.body.classList.toggle('role-manager', r === 'admin');
             document.body.classList.toggle('role-projetista', r === 'projetista');
             window.dispatchEvent(new Event('account-role-change'));
+            window.dispatchEvent(new Event('chat-role-change'));
             window.configurePostSales?.();
         }
 
