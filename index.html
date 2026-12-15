@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PAINEL DE GESTÃO DE CLIENTES E LEADS - Styllo Kaza</title>
-    <script src="/identity.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
     <script src="/organization.js" defer></script>
     <script src="/post-sales.js" defer></script>
     <script src="/contracts.js" defer></script>
@@ -429,7 +429,185 @@
         <span id="toastMsg" class="text-sm font-medium">Ação realizada com sucesso!</span>
     </div>
 
-    <!-- Application Script with Firebase Cloud Sync & Local Storage Fallback -->
+    <!-- Supabase Client & Compatibility Bridge -->
+    <script>
+        const SUPABASE_URL = 'https://rxbbnfgphdpsetuhufap.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_LZJzrRknBPFK4arP7AOKeQ_HmmWG10k';
+        const sbClient = window.supabase?.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+            auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+        });
+
+        let sbUser = null;
+        let sbRole = 'admin';
+        let sbAccount = null;
+
+        async function resolveSupabaseAccount(user) {
+            if (!user) {
+                sbUser = null;
+                sbAccount = null;
+                sbRole = null;
+                return null;
+            }
+            sbUser = user;
+            let roleFromDb = user.app_metadata?.role || user.user_metadata?.role || 'admin';
+            let nameFromDb = user.user_metadata?.name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuário';
+            try {
+                if (sbClient) {
+                    const { data } = await sbClient.from('profiles').select('role, name').eq('id', user.id).maybeSingle();
+                    if (data?.role) roleFromDb = data.role;
+                    if (data?.name) nameFromDb = data.name;
+                }
+            } catch (_) {}
+            sbRole = roleFromDb;
+            sbAccount = { id: user.id, email: user.email, name: nameFromDb, role: roleFromDb };
+            return sbAccount;
+        }
+
+        function parseHashAuthType() {
+            const h = window.location.hash || '';
+            const params = new URLSearchParams(h.replace(/^#/, ''));
+            return params.get('type') || null;
+        }
+
+        window.identity = {
+            async login(email, password) {
+                if (!sbClient) throw new Error('Supabase não inicializado.');
+                const { data, error } = await sbClient.auth.signInWithPassword({ email, password });
+                if (error) throw error;
+                await resolveSupabaseAccount(data.user);
+                return data.user;
+            },
+            async logout() {
+                if (sbClient) await sbClient.auth.signOut();
+                sbUser = null;
+                sbAccount = null;
+                sbRole = null;
+            },
+            async getUser() {
+                if (!sbClient) return null;
+                const { data } = await sbClient.auth.getUser();
+                return data?.user ? await resolveSupabaseAccount(data.user) : null;
+            },
+            async handleAuthCallback() {
+                if (!sbClient) return null;
+                const type = parseHashAuthType();
+                const { data } = await sbClient.auth.getSession();
+                if (data?.session?.user) await resolveSupabaseAccount(data.session.user);
+                return type ? { type } : null;
+            },
+            async requestPasswordRecovery(email) {
+                if (!sbClient) throw new Error('Supabase não inicializado.');
+                const { error } = await sbClient.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin + window.location.pathname });
+                if (error) throw error;
+            },
+            async updateUser(attrs) {
+                if (!sbClient) throw new Error('Supabase não inicializado.');
+                const { data, error } = await sbClient.auth.updateUser(attrs);
+                if (error) throw error;
+                if (data?.user) await resolveSupabaseAccount(data.user);
+                return data.user;
+            }
+        };
+
+        function mapLeadRow(row) {
+            if (!row) return null;
+            const d = (row.data && typeof row.data === 'object') ? row.data : {};
+            const merged = { ...d, ...row };
+            if (!merged.id && d.id) merged.id = d.id;
+            return merged;
+        }
+
+        function serializeLeadRow(lead) {
+            const id = lead.id;
+            return {
+                id,
+                owner_id: lead.owner_id || null,
+                owner_name: lead.owner_name || null,
+                ano: lead.ano || null,
+                mes: lead.mes || null,
+                cliente: lead.cliente || null,
+                contato: lead.contato || null,
+                dataEntrada: lead.dataEntrada || null,
+                projeto: lead.projeto || null,
+                tipo: lead.tipo || null,
+                origem: lead.origem || null,
+                origemDetalhe: lead.origemDetalhe || null,
+                condicao: lead.condicao || null,
+                designer_ids: lead.designer_ids || [],
+                projetista: lead.projetista || null,
+                apresentacaoModo: lead.apresentacaoModo || null,
+                apresentacaoData: lead.apresentacaoData || null,
+                investimento: lead.investimento || null,
+                valorFinal: lead.valorFinal || null,
+                obs: lead.obs || null,
+                isProjetoPronto: Boolean(lead.isProjetoPronto),
+                isFechado: Boolean(lead.isFechado),
+                data: lead
+            };
+        }
+
+        async function supabaseApi(method, path = '', body, fullUrl) {
+            if (fullUrl === '/api/me') {
+                const acc = await window.identity.getUser();
+                if (!acc) {
+                    const err = new Error('Não autorizado');
+                    err.status = 401;
+                    throw err;
+                }
+                return acc;
+            }
+            if (fullUrl && fullUrl.startsWith('/api/sales-total')) {
+                const { data, error } = await sbClient.from('leads').select('*');
+                if (error) throw error;
+                const totals = {};
+                (data || []).map(mapLeadRow).forEach(l => {
+                    if (l && (l.isFechado || l.condicao === 'Fechado') && l.valorFinal && l.ano && l.mes) {
+                        const key = `${l.ano}-${l.mes}`;
+                        totals[key] = (totals[key] || 0) + parseCurrencyToNumber(l.valorFinal);
+                    }
+                });
+                return { totals };
+            }
+            if (!sbClient) throw new Error('Supabase não inicializado.');
+            const cleanId = path ? decodeURIComponent(path.replace(/^\//, '')) : '';
+            if (method === 'GET') {
+                const { data, error } = await sbClient.from('leads').select('*');
+                if (error) throw error;
+                return (data || []).map(mapLeadRow).filter(Boolean);
+            }
+            if (method === 'POST') {
+                const list = Array.isArray(body) ? body : [body];
+                const rows = list.filter(item => item && item.id).map(serializeLeadRow);
+                if (rows.length) {
+                    const { error } = await sbClient.from('leads').upsert(rows, { onConflict: 'id' });
+                    if (error) throw error;
+                }
+                return { imported: rows.length };
+            }
+            if (method === 'PUT' && cleanId) {
+                const payload = serializeLeadRow({ ...body, id: cleanId });
+                const { error } = await sbClient.from('leads').upsert(payload, { onConflict: 'id' });
+                if (error) throw error;
+                return payload.data;
+            }
+            if (method === 'PATCH' && cleanId) {
+                const existing = globalLeads.find(l => l.id === cleanId) || { id: cleanId };
+                const updated = { ...existing, ...body };
+                const payload = serializeLeadRow(updated);
+                const { error } = await sbClient.from('leads').upsert(payload, { onConflict: 'id' });
+                if (error) throw error;
+                return updated;
+            }
+            if (method === 'DELETE' && cleanId) {
+                const { error } = await sbClient.from('leads').delete().eq('id', cleanId);
+                if (error) throw error;
+                return { ok: true };
+            }
+            return {};
+        }
+    </script>
+
+    <!-- Application Script with Supabase Sync -->
     <script>
         // Dados gravados no banco de dados do site (Netlify Database) via /api/leads.
         // Registros antigos do navegador são usados apenas na importação administrativa.
@@ -499,16 +677,7 @@
                 const password = document.getElementById('passwordInput').value;
                 authToken = null;
                 localStorage.removeItem(ADMIN_TOKEN_KEY);
-                if (!DIRECT_LOGIN_EMAILS.includes(email.toLowerCase().normalize('NFC'))) {
-                    await window.identity.login(email, password);
-                } else {
-                    await window.identity.logout().catch(() => {});
-                    const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type':'application/json' }, body: JSON.stringify({ email, password }) });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.error);
-                    authToken = data.token;
-                    localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
-                }
+                await window.identity.login(email, password);
                 currentAccount = await api('GET', '', undefined, '/api/me');
                 setRole(currentAccount.role);
                 document.getElementById('passwordInput').value = '';
@@ -553,21 +722,15 @@
         }
 
         async function api(method, path = '', body, fullUrl, raw = false) {
-            const headers = {};
-            if (body !== undefined && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
-            if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
-            const res = await fetch(fullUrl || (API_URL + path), {
-                method,
-                headers,
-                body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined
-            });
-            if (res.status === 401) {
-                localStorage.removeItem(ADMIN_TOKEN_KEY);
-                showLogin('Sessão expirada ou acesso desativado. Entre novamente.');
-                throw new Error('Não autorizado');
+            try {
+                const data = await supabaseApi(method, path, body, fullUrl);
+                return raw ? new Response(JSON.stringify(data)) : data;
+            } catch (err) {
+                if (err?.status === 401) {
+                    showLogin('Sessão expirada ou acesso desativado. Entre novamente.');
+                }
+                throw err;
             }
-            if (!res.ok) { const error = await res.json().catch(() => ({})); throw new Error(error.error || 'Não foi possível concluir.'); }
-            return raw ? res : res.json();
         }
 
         async function fetchLegacyFirebaseLeads() {
