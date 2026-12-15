@@ -600,9 +600,11 @@
             return merged;
         }
 
+        let leadsTableColumns = null;
+
         function serializeLeadRow(lead) {
             const id = lead.id;
-            return {
+            const full = {
                 id,
                 owner_id: lead.owner_id || null,
                 owner_name: lead.owner_name || null,
@@ -627,6 +629,30 @@
                 isFechado: Boolean(lead.isFechado),
                 data: lead
             };
+            if (Array.isArray(leadsTableColumns) && leadsTableColumns.length > 0) {
+                const filtered = { id };
+                for (const col of leadsTableColumns) {
+                    if (col in full) filtered[col] = full[col];
+                }
+                return filtered;
+            }
+            return full;
+        }
+
+        async function upsertLeadsSafe(rows) {
+            if (!rows.length) return;
+            let { error } = await sbClient.from('leads').upsert(rows, { onConflict: 'id' });
+            if (error && /column .* of 'leads'|schema cache/i.test(error.message || '')) {
+                // Fallback: save only id + data jsonb if individual columns don't exist in table
+                const minimal = rows.map(r => ({ id: r.id, data: r.data || r }));
+                const retry = await sbClient.from('leads').upsert(minimal, { onConflict: 'id' });
+                if (!retry.error) {
+                    leadsTableColumns = ['id', 'data'];
+                    return;
+                }
+                error = retry.error;
+            }
+            if (error) throw error;
         }
 
         async function supabaseApi(method, path = '', body, fullUrl) {
@@ -656,29 +682,27 @@
             if (method === 'GET') {
                 const { data, error } = await sbClient.from('leads').select('*');
                 if (error) throw error;
+                if (Array.isArray(data) && data.length > 0) {
+                    leadsTableColumns = Object.keys(data[0]);
+                }
                 return (data || []).map(mapLeadRow).filter(Boolean);
             }
             if (method === 'POST') {
                 const list = Array.isArray(body) ? body : [body];
                 const rows = list.filter(item => item && item.id).map(serializeLeadRow);
-                if (rows.length) {
-                    const { error } = await sbClient.from('leads').upsert(rows, { onConflict: 'id' });
-                    if (error) throw error;
-                }
+                await upsertLeadsSafe(rows);
                 return { imported: rows.length };
             }
             if (method === 'PUT' && cleanId) {
                 const payload = serializeLeadRow({ ...body, id: cleanId });
-                const { error } = await sbClient.from('leads').upsert(payload, { onConflict: 'id' });
-                if (error) throw error;
-                return payload.data;
+                await upsertLeadsSafe([payload]);
+                return payload.data || body;
             }
             if (method === 'PATCH' && cleanId) {
                 const existing = globalLeads.find(l => l.id === cleanId) || { id: cleanId };
                 const updated = { ...existing, ...body };
                 const payload = serializeLeadRow(updated);
-                const { error } = await sbClient.from('leads').upsert(payload, { onConflict: 'id' });
-                if (error) throw error;
+                await upsertLeadsSafe([payload]);
                 return updated;
             }
             if (fullUrl && fullUrl.startsWith('/api/users')) {
@@ -1308,11 +1332,12 @@
             document.getElementById('kpiTotalVendido').textContent = totalVendido.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         }
 
-        function openModal() {
+        async function openModal() {
             if (['pos_vendas','admin_pos_vendas'].includes(role)) return window.openPostSales();
             if (!isAdmin()) return;
             const form = document.getElementById('leadForm');
             if (form) form.reset();
+            if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             window.refreshOriginOptions?.();
             window.refreshOwnerOptions?.([]);
             const leadId = document.getElementById('leadId');
@@ -1442,13 +1467,14 @@
             persist(api('PUT', '/' + encodeURIComponent(leadId), leadData), 'Erro ao salvar na nuvem. Tente novamente.');
         }
 
-        function editLead(id) {
+        async function editLead(id) {
             if (['pos_vendas','admin_pos_vendas'].includes(role)) return window.openPostSales(id);
             if (!isAdmin()) return;
             const lead = globalLeads.find(l => l.id === id);
             if (!lead) return;
 
-            window.refreshOwnerOptions?.();
+            if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
+            window.refreshOwnerOptions?.(lead.designers || leadDesignerIds(lead).map(id => ({id, name: lead.projetista || 'Projetista'})));
             document.getElementById('leadOwner').value = lead.owner_id || '';
             document.getElementById('leadId').value = lead.id;
             document.getElementById('clienteInput').value = lead.cliente || '';

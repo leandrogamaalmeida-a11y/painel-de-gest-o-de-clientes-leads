@@ -26,7 +26,7 @@
   let users = [], appointments = [], selected = localDay(new Date()), month = selected.slice(0,7), generation = 0, requestId = 0, saving = false;
   function localDay(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
   const endpoint = (method, path, data) => api(method, '', data, '/api/' + path);
-  if ($('agendaMonth')) months.forEach((name,index) =>$('agendaMonth').add(new Option(name,String(index+1).padStart(2,'0'))));
+  if ($('agendaMonth')) months.forEach((name,index) => $('agendaMonth').add(new Option(name,String(index+1).padStart(2,'0'))));
 
   function fillSelect(select, entries, first) {
     if (!select) return;
@@ -37,6 +37,7 @@
       if ([...select.options].some(o => o.value === previous)) select.value = previous;
       return;
     }
+    // Fallback when target container is a <div> (e.g. #projetistaInput)
     select.replaceChildren();
     const isDesignerList = select.id === 'projetistaInput';
     for (const [value,label] of entries) {
@@ -59,9 +60,18 @@
     }
   }
 
-  window.refreshOwnerOptions = () => {
-    fillSelect($('projetistaInput'),users.filter(u=>u.role==='projetista' && u.active !== false).map(u=>[u.id,u.name]),[['','Sem projetista definido']]);
-    fillSelect($('leadOwner'),users.filter(u=>u.role==='vendedor').map(u=>[u.id,u.name + (u.active === false ? ' (inativo)' : '')]),[['','Administração']]);
+  window.refreshOwnerOptions = (selectedDesigners = []) => {
+    const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
+    const designers = users.filter(u => u.role === 'projetista' && u.active !== false).map(u => [u.id, u.name]);
+    fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
+    const container = $('projetistaInput');
+    if (container && selectedIds.size) {
+      container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        if (selectedIds.has(String(cb.value))) cb.checked = true;
+      });
+    }
+    fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
+    fillSelect($('leadOwner'), users.filter(u => u.role === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]), [['', 'Administração']]);
   };
   window.refreshOriginOptions = (savedOrigin) => {
     const select = $('origemInput');
@@ -80,7 +90,8 @@
     fillSelect(filter,[...new Set(['Porta','Google','Parceiro','Indicação',...users.map(u=>u.platform).filter(Boolean),currentAccount?.platform,...globalLeads.map(l=>l.origem)].filter(Boolean))].map(value=>[value,value]),[['','Todas as Origens']]);
   };
   $('leadOwner')?.addEventListener('change',()=>window.refreshOriginOptions());
-  function updatePlatformField() { if ($('userPlatformField') && $('userRole'))$('userPlatformField').hidden = $('userRole').value !== 'vendedor'; }$('userRole')?.addEventListener('change',updatePlatformField);
+  function updatePlatformField() { if ($('userPlatformField') && $('userRole')) $('userPlatformField').hidden = $('userRole').value !== 'vendedor'; }
+  $('userRole')?.addEventListener('change',updatePlatformField);
   function updateDirectory() {
     window.refreshOriginOptions();
     const sellers = users.filter(u=>u.role==='vendedor').map(u=>[u.id,u.name + (u.active === false ? ' (inativo)' : '')]);
@@ -94,6 +105,13 @@
     if (gen !== generation) return;
     users = list; renderUsers(); updateDirectory();
   }
+  window.ensureUsersLoaded = async () => {
+    if (!users.length && role) {
+      try { await loadUsers(); } catch (_) {}
+    } else {
+      updateDirectory();
+    }
+  };
   function renderUsers() {
     if (!$('usersList')) return;
     $('usersList').replaceChildren();
@@ -108,7 +126,9 @@
         const actions = document.createElement('div'); actions.className='org-user-actions';
         const edit = document.createElement('button'); edit.type='button'; edit.textContent='Editar';
         edit.onclick=()=>{
-          $('userForm').reset(); $('userId').value=user.id; $('userName').value=user.name; $('userEmail').value=user.email; $('userRole').value=user.role; $('userPlatform').value=user.platform \vert{}\vert{} ''; updatePlatformField();$('userPassword').required=false; $('userPasswordLabel').textContent='Nova senha (opcional)';$('userFormTitle').textContent='Editar usuário'; $('userSave').textContent='Salvar alterações'; $('userCancel').hidden=false; $('userName').focus();
+          $('userForm').reset(); $('userId').value=user.id; $('userName').value=user.name; $('userEmail').value=user.email; $('userRole').value=user.role; $('userPlatform').value=user.platform || ''; updatePlatformField();
+          $('userPassword').required=false; $('userPasswordLabel').textContent='Nova senha (opcional)';
+          $('userFormTitle').textContent='Editar usuário'; $('userSave').textContent='Salvar alterações'; $('userCancel').hidden=false; $('userName').focus();
         };
         const reset = document.createElement('button');reset.type='button';reset.textContent='Redefinir senha';
         reset.onclick=()=>{edit.click();$('userPasswordLabel').textContent='Defina uma nova senha';$('userPassword').required=true;$('userPassword').focus();};
@@ -138,16 +158,143 @@
   function handleRoleSync() {
     if (!$('userRole')) return;
     for (const option of $('userRole').options) option.disabled = role === 'admin_pos_vendas' && !['pos_vendas','admin_pos_vendas'].includes(option.value);
-    if ($('usersOpen'))$('usersOpen').hidden = !['admin','admin_pos_vendas'].includes(role);
-    if ($('usersIntro'))$('usersIntro').textContent = role === 'admin_pos_vendas' ? 'Gerencie as contas de pós-vendas. Os clientes fechados e o acompanhamento são compartilhados somente com este setor.' : 'Gerencie as contas de vendas e crie acessos para pós-vendas. O acompanhamento de pós-vendas fica restrito ao próprio setor.';
+    if ($('usersOpen')) $('usersOpen').hidden = !['admin','admin_pos_vendas'].includes(role);
+    if ($('usersIntro')) $('usersIntro').textContent = role === 'admin_pos_vendas' ? 'Gerencie as contas de pós-vendas. Os clientes fechados e o acompanhamento são compartilhados somente com este setor.' : 'Gerencie as contas de vendas e crie acessos para pós-vendas. O acompanhamento de pós-vendas fica restrito ao próprio setor.';
     generation++; requestId++; users=[]; appointments=[]; updateDirectory();
     root.hidden = !role;
-    if ($('accountLabel'))$('accountLabel').textContent = currentAccount ? `${currentAccount.name} · ${labels[role]}` : '';
-    for (const id of ['agendaDialog','usersDialog']) if ($(id)?.open)$(id).close();
-    $('appointmentForm')?.reset(); resetUserForm(); if ($('appointmentId')) $('appointmentId').value = '';$('usersList')?.replaceChildren(); $('dayAppointments')?.replaceChildren();$('calendarDays')?.replaceChildren();
-    if (role) loadUsers().catch(() => { if ($('usersStatus'))$('usersStatus').textContent='Não foi possível carregar os usuários. Abra novamente para tentar.'; });
+    if ($('accountLabel')) $('accountLabel').textContent = currentAccount ? `${currentAccount.name} · ${labels[role]}` : '';
+    for (const id of ['agendaDialog','usersDialog']) if ($(id)?.open) $(id).close();
+    $('appointmentForm')?.reset(); resetUserForm(); if ($('appointmentId')) $('appointmentId').value = '';
+    $('usersList')?.replaceChildren(); $('dayAppointments')?.replaceChildren(); $('calendarDays')?.replaceChildren();
+    if (role) loadUsers().catch(() => { if ($('usersStatus')) $('usersStatus').textContent='Não foi possível carregar os usuários. Abra novamente para tentar.'; });
   }
   window.addEventListener('account-role-change', handleRoleSync);
   window.addEventListener('chat-role-change', handleRoleSync);
   setInterval(() => { if (['admin','admin_pos_vendas'].includes(role) && $('usersDialog')?.open && !$('userSave')?.disabled && !document.hidden) loadUsers().catch(() => {}); }, 15000);
-  if ($('accountLogout'))$('accountLogout').onclick = logout;
+  if ($('accountLogout')) $('accountLogout').onclick = logout;
+  document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => $(button.dataset.close)?.close());
+  if ($('usersOpen')) $('usersOpen').onclick = () => { if(!['admin','admin_pos_vendas'].includes(role)) return; $('usersDialog')?.showModal(); loadUsers().catch(e => { if ($('usersStatus')) $('usersStatus').textContent=e.message; }); };
+  function resetUserForm() {
+    if (!$('userForm')) return;
+    $('userForm').reset();if(role === 'admin_pos_vendas' && $('userRole')) $('userRole').value='pos_vendas';updatePlatformField();if ($('userId')) $('userId').value='';if ($('userPassword')) $('userPassword').required=true;if ($('userPasswordLabel')) $('userPasswordLabel').textContent='Senha inicial';
+    if ($('userFormTitle')) $('userFormTitle').textContent='Novo usuário';if ($('userSave')) $('userSave').textContent='Criar usuário';if ($('userCancel')) $('userCancel').hidden=true;
+  }
+  if ($('userCancel')) $('userCancel').onclick=resetUserForm;
+  if ($('userForm')) $('userForm').onsubmit = async event => {
+    event.preventDefault(); $('userSave').disabled=true; $('usersStatus').textContent='Salvando usuário…';
+    const id=$('userId').value;
+    const data={name:$('userName').value,email:$('userEmail').value,role:$('userRole').value,platform:$('userRole').value==='vendedor'?$('userPlatform').value:''};
+    if($('userPassword').value || !id)data.password=$('userPassword').value;
+    try {
+      const result = await endpoint(id?'PATCH':'POST','users'+(id?'/'+id:''),data);
+      if(data.password && id===currentAccount?.id){await logout();showLogin('Senha redefinida. Entre com a nova senha.');return;}
+      if (result.user) { users = [...users.filter(user=>user.id !== result.user.id), result.user]; renderUsers(); }
+      resetUserForm();$('usersStatus').textContent=result.message;
+      if(id===currentAccount?.id){currentAccount=await endpoint('GET','me');$('accountLabel').textContent=currentAccount.name+' · '+labels[currentAccount.role];}
+      await loadUsers();
+    } catch(e) { $('usersStatus').textContent=e.message; }
+    finally { $('userSave').disabled=false; $('userPassword').value=''; }
+  };
+  if ($('passwordResetForm')) $('passwordResetForm').onsubmit = async event => {
+    event.preventDefault(); const button = event.submitter; button.disabled=true;
+    try { await window.identity.updateUser({password:$('newPassword').value}); $('newPassword').value=''; $('passwordResetDialog').close(); await initCloudSync(); }
+    catch { $('resetStatus').textContent='Não foi possível alterar a senha. Solicite um novo link de recuperação.'; }
+    finally { button.disabled=false; }
+  };
+  function setMonth(value) { month=value; if ($('agendaMonth')) $('agendaMonth').value=value.slice(5,7); if ($('agendaYear')) $('agendaYear').value=value.slice(0,4); }
+  function resetEditor() {
+    if ($('appointmentId')) $('appointmentId').value='';
+    if ($('appointmentFormTitle')) $('appointmentFormTitle').textContent='Novo compromisso';
+    if ($('appointmentBody')) $('appointmentBody').value='';
+    if ($('appointmentDay')) $('appointmentDay').value=selected;
+    if ($('appointmentPriority')) $('appointmentPriority').value='normal';
+    if ($('appointmentSave')) $('appointmentSave').textContent='Adicionar compromisso';
+    if ($('appointmentCancel')) $('appointmentCancel').hidden=true;
+  }
+  async function syncAgenda() {
+    const gen = generation, req = ++requestId;
+    if ($('agendaStatus')) $('agendaStatus').textContent='Carregando compromissos…';
+    try {
+      const rows = await endpoint('GET','appointments?month='+month);
+      if (gen !== generation || req !== requestId) return;
+      appointments=rows; if ($('agendaStatus')) $('agendaStatus').textContent=''; renderCalendar(); renderDay();
+    } catch(e) { if (gen === generation && req === requestId && $('agendaStatus')) $('agendaStatus').textContent=e.message + ' Use Atualizar para tentar novamente.'; }
+  }
+  const retry = document.createElement('button'); retry.type='button'; retry.textContent='Atualizar'; retry.onclick=syncAgenda;
+  $('agendaStatus')?.after(retry);
+  if ($('agendaOpen')) $('agendaOpen').onclick = () => {
+    if ($('agendaScope')) $('agendaScope').textContent = 'Agenda compartilhada do setor. Você pode editar seus compromissos; o administrador do setor pode alterar os demais.';
+    if ($('agendaOwnerLabel')) $('agendaOwnerLabel').hidden=false;
+    setMonth(month); resetEditor(); $('agendaDialog')?.showModal(); syncAgenda();
+  };
+  function changeMonth(offset) {
+    const date = new Date(month+'-01T12:00:00'); date.setMonth(date.getMonth()+offset);
+    if (date.getFullYear()<1900 || date.getFullYear()>9999) return;
+    setMonth(localDay(date).slice(0,7)); selected=month+'-01'; appointments=[]; resetEditor(); renderCalendar(); renderDay(); syncAgenda();
+  }
+  if ($('monthPrevious')) $('monthPrevious').onclick = () => changeMonth(-1);
+  if ($('monthNext')) $('monthNext').onclick = () => changeMonth(1);
+  function selectMonth() {
+    const year = Number($('agendaYear')?.value);
+    if (!Number.isInteger(year) || year<1900 || year>9999) { if ($('agendaStatus')) $('agendaStatus').textContent='Informe um ano de 1900 a 9999.'; return; }
+    setMonth(String(year).padStart(4,'0')+'-'+$('agendaMonth')?.value); selected=month+'-01'; appointments=[]; resetEditor(); renderCalendar(); renderDay(); syncAgenda();
+  }
+  if ($('agendaYear')) $('agendaYear').onchange=selectMonth;
+  if ($('agendaMonth')) $('agendaMonth').onchange=selectMonth;
+  if ($('agendaToday')) $('agendaToday').onclick=()=>{ selected=localDay(new Date());setMonth(selected.slice(0,7));resetEditor();syncAgenda(); };
+  if ($('agendaOwner')) $('agendaOwner').onchange=()=>{renderCalendar();renderDay();};
+  function visibleAppointments() { const owner = $('agendaOwner')?.value; return appointments.filter(a=>!owner || a.owner_id===owner); }
+  function renderCalendar() {
+    const container=$('calendarDays'); if (!container) return; container.replaceChildren();
+    const [year,monthNumber]=month.split('-').map(Number);
+    const offset=new Date(year,monthNumber-1,1).getDay(), count=new Date(year,monthNumber,0).getDate();
+    for(let i=0;i<offset;i++){ const blank=document.createElement('span');blank.className='calendar-blank';container.append(blank); }
+    const visible=visibleAppointments();
+    for(let day=1;day<=count;day++){
+      const date=month+'-'+String(day).padStart(2,'0'); const entries=visible.filter(a=>a.day===date);
+      const button=document.createElement('button');button.type='button';button.className='calendar-cell';
+      button.classList.toggle('selected',date===selected); button.classList.toggle('today',date===localDay(new Date()));
+      button.setAttribute('aria-pressed',String(date===selected));button.setAttribute('aria-label',`${day} de ${months[monthNumber-1]} de ${year}, ${entries.length} compromisso(s)`);
+      const number=document.createElement('strong');number.textContent=day;button.append(number);
+      for(const entry of entries.slice(0,2)){const marker=document.createElement('span');marker.className='calendar-marker priority-'+entry.priority;marker.textContent=entry.time+' '+entry.body;button.append(marker);}
+      if(entries.length>2){const more=document.createElement('small');more.textContent=`+${entries.length-2} compromissos`;button.append(more);}
+      button.onclick=()=>{selected=date;resetEditor();renderCalendar();renderDay();};container.append(button);
+    }
+  }
+  function renderDay() {
+    if ($('selectedDate')) $('selectedDate').textContent=new Date(selected+'T12:00:00').toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'});
+    const container=$('dayAppointments'); if (!container) return; container.replaceChildren();const entries=visibleAppointments().filter(a=>a.day===selected);
+    if(!entries.length){const empty=document.createElement('p');empty.className='org-empty';empty.textContent='Nenhum compromisso nesta data. Organize seu dia no campo abaixo.';container.append(empty);}
+    for(const entry of entries){
+      const card=document.createElement('article');card.className='appointment-card priority-'+entry.priority;
+      const heading=document.createElement('strong');heading.textContent=`${entry.time} · ${priorityLabels[entry.priority]}`;
+      const content=document.createElement('p');content.className='appointment-text';content.textContent=entry.body;
+      const author=document.createElement('small');author.textContent=`${entry.owner_name} · ${labels[entry.owner_role]}`;card.append(heading,content,author);
+      if(['admin','admin_pos_vendas'].includes(role) || entry.owner_id===currentAccount?.id || (['pos_vendas','admin_pos_vendas'].includes(role) && entry.stage_lead_id)){
+        const actions=document.createElement('div');actions.className='appointment-actions';
+        const edit=document.createElement('button');edit.type='button';edit.textContent='Editar';edit.onclick=()=>{
+          $('appointmentId').value=entry.id;$('appointmentDay').value=entry.day;$('appointmentTime').value=entry.time;$('appointmentPriority').value=entry.priority;$('appointmentBody').value=entry.body;
+          $('appointmentFormTitle').textContent='Editar compromisso';$('appointmentSave').textContent='Salvar alterações';$('appointmentCancel').hidden=false;$('appointmentBody').focus();
+        };
+        const remove=document.createElement('button');remove.type='button';remove.textContent='Apagar';remove.onclick=async()=>{
+          if(!confirm('Apagar este compromisso para todos que podem vê-lo?'))return;
+          remove.disabled=true;
+          try{await endpoint('DELETE','appointments/'+entry.id);if($('appointmentId').value===entry.id)resetEditor();await syncAgenda();}
+          catch(e){$('agendaStatus').textContent=e.message;remove.disabled=false;}
+        };actions.append(edit,remove);card.append(actions);
+      }container.append(card);
+    }
+  }
+  if ($('appointmentCancel')) $('appointmentCancel').onclick=resetEditor;
+  if ($('appointmentForm')) $('appointmentForm').onsubmit=async event=>{
+    event.preventDefault();if(saving)return;saving=true;$('appointmentSave').disabled=true;
+    const id=$('appointmentId').value;
+    const payload={day:$('appointmentDay').value,time:$('appointmentTime').value,priority:$('appointmentPriority').value,body:$('appointmentBody').value};
+    try{
+      await endpoint(id?'PUT':'POST','appointments'+(id?'/'+id:''),payload);
+      selected=payload.day;setMonth(selected.slice(0,7));resetEditor();await syncAgenda();
+    }catch(e){$('agendaStatus').textContent=e.message;}
+    finally{saving=false;$('appointmentSave').disabled=false;}
+  };
+  setInterval(()=>{if(role && $('agendaDialog')?.open && !document.hidden && !saving)syncAgenda();},30000);
+})();
