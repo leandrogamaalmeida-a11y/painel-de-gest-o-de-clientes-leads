@@ -26,8 +26,8 @@
       position: fixed;
       right: 20px;
       bottom: 124px;
-      width: min(360px, calc(100vw - 32px));
-      height: 440px;
+      width: min(390px, calc(100vw - 24px));
+      height: 500px;
       z-index: 50;
       background: #ffffff;
       border: 1px solid #cbd5e1;
@@ -41,12 +41,60 @@
     #skChatHeader {
       background: #1e293b;
       color: #ffffff;
-      padding: 12px 14px;
+      padding: 10px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-weight: 700;
       font-size: 13px;
+    }
+    #skChatChannelBar {
+      background: #f1f5f9;
+      padding: 8px 10px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .sk-chat-tabs {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .sk-chat-tab {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .sk-chat-tab.active {
+      background: #f59e0b;
+      color: #0f172a;
+      border-color: #d97706;
+    }
+    #skChatUserSelect {
+      flex: 1;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      min-width: 0;
+    }
+    #skChatActiveTitle {
+      font-size: 11px;
+      color: #475569;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
     #skChatMessages {
       flex: 1;
@@ -63,12 +111,14 @@
       border-radius: 10px;
       padding: 8px 10px;
       font-size: 12px;
+      max-width: 88%;
+      align-self: flex-start;
+      word-break: break-word;
     }
     .sk-msg.mine {
       background: #fef3c7;
       border-color: #fcd34d;
       align-self: flex-end;
-      max-width: 88%;
     }
     .sk-msg-meta {
       font-size: 10px;
@@ -78,19 +128,62 @@
       justify-content: space-between;
       gap: 8px;
     }
+    #skEmojiPicker {
+      display: none;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 8px 10px;
+      background: #ffffff;
+      border-top: 1px solid #e2e8f0;
+      max-height: 110px;
+      overflow-y: auto;
+    }
+    #skEmojiPicker.open { display: flex; }
+    .sk-emoji-btn {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      width: 30px;
+      height: 30px;
+      font-size: 16px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .sk-emoji-btn:hover {
+      background: #fef3c7;
+      border-color: #f59e0b;
+    }
     #skChatForm {
       display: flex;
       gap: 6px;
-      padding: 10px;
+      padding: 8px 10px;
       border-top: 1px solid #e2e8f0;
       background: #ffffff;
+      align-items: center;
     }
+    #skEmojiToggle {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      width: 34px;
+      height: 34px;
+      font-size: 16px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    #skEmojiToggle:hover { background: #fef3c7; }
     #skChatInput {
       flex: 1;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
       padding: 7px 10px;
       font-size: 12px;
+      min-width: 0;
     }
     #skChatSend {
       background: #f59e0b;
@@ -99,11 +192,20 @@
       border: none;
       border-radius: 8px;
       padding: 0 12px;
+      height: 34px;
       font-size: 12px;
       cursor: pointer;
+      flex-shrink: 0;
     }
   `;
   document.head.appendChild(style);
+
+  const EMOJIS = [
+    '😀','😂','😊','😍','😉','😎','🤔','😢',
+    '👍','👎','👏','🙏','🤝','💪','🎉','🔥',
+    '❤️','💛','✅','⚠️','📌','📅','📐','🛋️',
+    '🏠','✨','🚀','💼','📞','💬','⏰','💯'
+  ];
 
   const wrapper = document.createElement('div');
   wrapper.id = 'skChatRoot';
@@ -118,8 +220,22 @@
         <span><i class="fa-regular fa-comments mr-1 text-amber-400"></i> Chat Interno · Styllo Kaza</span>
         <button type="button" id="skChatClose" aria-label="Fechar chat" style="color:#cbd5e1;font-size:16px;cursor:pointer;">✕</button>
       </div>
+      <div id="skChatChannelBar">
+        <div class="sk-chat-tabs">
+          <button type="button" id="skChatGeneralBtn" class="sk-chat-tab active">🌐 Chat Geral</button>
+          <select id="skChatUserSelect" aria-label="Conversar com usuário">
+            <option value="">💬 Conversar com usuário...</option>
+          </select>
+        </div>
+        <div id="skChatActiveTitle">
+          <span id="skChatChannelName">Canal: Chat Geral (toda a equipe)</span>
+          <button type="button" id="skChatRefreshUsers" title="Atualizar lista de usuários" style="font-size:11px;color:#0f172a;cursor:pointer;">↻</button>
+        </div>
+      </div>
       <div id="skChatMessages"></div>
+      <div id="skEmojiPicker" aria-label="Seletor de emojis"></div>
       <form id="skChatForm">
+        <button type="button" id="skEmojiToggle" title="Inserir emoji">😊</button>
         <input id="skChatInput" type="text" maxlength="1000" placeholder="Escreva uma mensagem..." required autocomplete="off" />
         <button id="skChatSend" type="submit">Enviar</button>
       </form>
@@ -130,12 +246,57 @@
   const fab = document.getElementById('skChatFab');
   const drawer = document.getElementById('skChatDrawer');
   const closeBtn = document.getElementById('skChatClose');
+  const generalBtn = document.getElementById('skChatGeneralBtn');
+  const userSelect = document.getElementById('skChatUserSelect');
+  const refreshUsersBtn = document.getElementById('skChatRefreshUsers');
+  const channelNameEl = document.getElementById('skChatChannelName');
   const listEl = document.getElementById('skChatMessages');
+  const emojiPicker = document.getElementById('skEmojiPicker');
+  const emojiToggle = document.getElementById('skEmojiToggle');
   const formEl = document.getElementById('skChatForm');
   const inputEl = document.getElementById('skChatInput');
 
   let channel = null;
   let pollTimer = null;
+  let usersList = [];
+  let selectedPeerId = ''; // '' = Chat Geral, '<user_id>' = Conversa privada com o usuário
+  let supportsRecipientColumn = true;
+
+  const ROLE_LABELS = {
+    admin: 'Adm. Vendas',
+    admin_pos_vendas: 'Adm. Pós-vendas',
+    vendedor: 'Vendedor',
+    projetista: 'Projetista',
+    pos_vendas: 'Pós-vendas'
+  };
+
+  for (const emo of EMOJIS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'sk-emoji-btn';
+    b.textContent = emo;
+    b.onclick = () => {
+      const start = inputEl.selectionStart ?? inputEl.value.length;
+      const end = inputEl.selectionEnd ?? inputEl.value.length;
+      inputEl.value = inputEl.value.slice(0, start) + emo + inputEl.value.slice(end);
+      inputEl.focus();
+      const pos = start + emo.length;
+      inputEl.setSelectionRange(pos, pos);
+    };
+    emojiPicker.appendChild(b);
+  }
+
+  emojiToggle.onclick = () => {
+    emojiPicker.classList.toggle('open');
+  };
+
+  function getMyId() {
+    return window.currentAccount?.id || (typeof sbUser !== 'undefined' && sbUser?.id) || '';
+  }
+
+  function getMyName() {
+    return window.currentAccount?.name || (typeof sbUser !== 'undefined' && sbUser?.email) || 'Usuário';
+  }
 
   function formatTime(iso) {
     if (!iso) return '';
@@ -144,29 +305,127 @@
     return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   }
 
-  function renderMessages(rows) {
+  function updateChannelUI() {
+    if (!selectedPeerId) {
+      generalBtn.classList.add('active');
+      userSelect.value = '';
+      channelNameEl.textContent = 'Canal: Chat Geral (toda a equipe)';
+      inputEl.placeholder = 'Mensagem para toda a equipe...';
+    } else {
+      generalBtn.classList.remove('active');
+      const peer = usersList.find(u => u.id === selectedPeerId);
+      const peerName = peer ? peer.name : 'Usuário';
+      channelNameEl.textContent = `Conversa privada com: ${peerName}`;
+      inputEl.placeholder = `Mensagem privada para ${peerName}...`;
+    }
+  }
+
+  async function loadChatUsers() {
+    if (!window.sbClient || !window.role) return;
+    const myId = getMyId();
+    let rows = [];
+    const { data, error } = await window.sbClient.from('profiles').select('id, name, email, role, active');
+    if (!error && Array.isArray(data)) {
+      rows = data;
+    } else {
+      const { data: appData } = await window.sbClient.from('app_users').select('id, name, email, role, active');
+      if (Array.isArray(appData)) rows = appData;
+    }
+    usersList = rows
+      .filter(u => u && u.id && u.id !== myId && u.active !== false)
+      .map(u => ({
+        id: u.id,
+        name: u.name || u.email?.split('@')[0] || 'Usuário',
+        role: u.role || ''
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+
+    const prev = selectedPeerId;
+    userSelect.replaceChildren();
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = usersList.length
+      ? `💬 Conversar com usuário (${usersList.length})...`
+      : '💬 Nenhum outro usuário cadastrado';
+    userSelect.appendChild(defaultOpt);
+
+    for (const u of usersList) {
+      const opt = document.createElement('option');
+      opt.value = u.id;
+      const rLabel = ROLE_LABELS[u.role] ? ` · ${ROLE_LABELS[u.role]}` : '';
+      opt.textContent = `${u.name}${rLabel}`;
+      userSelect.appendChild(opt);
+    }
+
+    if (prev && usersList.some(u => u.id === prev)) {
+      userSelect.value = prev;
+    } else if (prev) {
+      selectedPeerId = '';
+    }
+    updateChannelUI();
+  }
+
+  function decodeMessage(row) {
+    const rawBody = String(row.body || '');
+    // Fallback compatibility when recipient_id column is not yet created in Supabase:
+    // encodes direct messages as [[DM:<sender_id>:<recipient_id>]] <text>
+    const dmMatch = rawBody.match(/^\[\[DM:([^:\]]+):([^\]]+)\]\]\s*(.*)$/s);
+    if (dmMatch) {
+      return {
+        ...row,
+        sender_id: row.sender_id || dmMatch[1],
+        recipient_id: dmMatch[2],
+        cleanBody: dmMatch[3]
+      };
+    }
+    return {
+      ...row,
+      recipient_id: row.recipient_id || null,
+      cleanBody: rawBody
+    };
+  }
+
+  function renderMessages(rawRows) {
     listEl.replaceChildren();
-    if (!rows || !rows.length) {
+    const myId = getMyId();
+    const decoded = (rawRows || []).map(decodeMessage);
+
+    const visible = decoded.filter(m => {
+      if (!selectedPeerId) {
+        return !m.recipient_id;
+      }
+      return (
+        (m.sender_id === myId && m.recipient_id === selectedPeerId) ||
+        (m.sender_id === selectedPeerId && m.recipient_id === myId)
+      );
+    });
+
+    if (!visible.length) {
       const empty = document.createElement('p');
-      empty.style.cssText = 'color:#64748b;font-size:12px;text-align:center;margin-top:20px;';
-      empty.textContent = 'Nenhuma mensagem ainda. Inicie a conversa com a equipe.';
+      empty.style.cssText = 'color:#64748b;font-size:12px;text-align:center;margin-top:24px;padding:0 12px;';
+      empty.textContent = selectedPeerId
+        ? 'Nenhuma mensagem nesta conversa privada ainda. Envie um oi!'
+        : 'Nenhuma mensagem no Chat Geral ainda. Inicie a conversa com a equipe.';
       listEl.appendChild(empty);
       return;
     }
-    const myId = window.currentAccount?.id || sbUser?.id || '';
-    for (const m of rows) {
+
+    for (const m of visible) {
+      const isMine = Boolean(m.sender_id && m.sender_id === myId);
       const card = document.createElement('div');
-      card.className = 'sk-msg' + (m.sender_id && m.sender_id === myId ? ' mine' : '');
+      card.className = 'sk-msg' + (isMine ? ' mine' : '');
+
       const meta = document.createElement('div');
       meta.className = 'sk-msg-meta';
       const author = document.createElement('strong');
-      author.textContent = m.sender_name || 'Equipe';
+      author.textContent = isMine ? 'Você' : (m.sender_name || 'Equipe');
       const time = document.createElement('span');
       time.textContent = formatTime(m.created_at);
       meta.append(author, time);
 
       const text = document.createElement('div');
-      text.textContent = m.body || '';
+      text.style.whiteSpace = 'pre-wrap';
+      text.textContent = m.cleanBody;
       card.append(meta, text);
       listEl.appendChild(card);
     }
@@ -179,7 +438,7 @@
       .from('messages')
       .select('*')
       .order('created_at', { ascending: true })
-      .limit(100);
+      .limit(200);
     if (!error) renderMessages(data || []);
   }
 
@@ -195,47 +454,107 @@
     }
   }
 
+  generalBtn.onclick = async () => {
+    selectedPeerId = '';
+    updateChannelUI();
+    await loadMessages();
+  };
+
+  userSelect.onchange = async () => {
+    selectedPeerId = userSelect.value || '';
+    updateChannelUI();
+    await loadMessages();
+    inputEl.focus();
+  };
+
+  refreshUsersBtn.onclick = async () => {
+    await loadChatUsers();
+    await loadMessages();
+  };
+
   fab.onclick = async () => {
     drawer.classList.toggle('open');
     if (drawer.classList.contains('open')) {
+      await loadChatUsers();
       await loadMessages();
       startRealtime();
-      if (!pollTimer) pollTimer = setInterval(() => { if (drawer.classList.contains('open')) loadMessages(); }, 8000);
+      if (!pollTimer) pollTimer = setInterval(() => { if (drawer.classList.contains('open')) loadMessages(); }, 6000);
       inputEl.focus();
+    } else {
+      emojiPicker.classList.remove('open');
     }
   };
 
-  closeBtn.onclick = () => drawer.classList.remove('open');
+  closeBtn.onclick = () => {
+    drawer.classList.remove('open');
+    emojiPicker.classList.remove('open');
+  };
 
   formEl.onsubmit = async (e) => {
     e.preventDefault();
     const text = inputEl.value.trim();
     if (!text || !window.sbClient || !window.role) return;
     inputEl.disabled = true;
+    const myId = getMyId();
+    const myName = getMyName();
+
     try {
-      const payload = {
-        sender_id: window.currentAccount?.id || sbUser?.id || null,
-        sender_name: window.currentAccount?.name || sbUser?.email || 'Usuário',
-        body: text
-      };
-      const { error } = await window.sbClient.from('messages').insert(payload);
-      if (error) throw error;
+      if (!selectedPeerId) {
+        const { error } = await window.sbClient.from('messages').insert({
+          sender_id: myId || null,
+          sender_name: myName,
+          body: text
+        });
+        if (error) throw error;
+      } else if (supportsRecipientColumn) {
+        const { error } = await window.sbClient.from('messages').insert({
+          sender_id: myId || null,
+          sender_name: myName,
+          recipient_id: selectedPeerId,
+          body: text
+        });
+        if (error) {
+          // If recipient_id column doesn't exist in Supabase table yet, fallback seamlessly
+          supportsRecipientColumn = false;
+          const fallback = await window.sbClient.from('messages').insert({
+            sender_id: myId || null,
+            sender_name: myName,
+            body: `[[DM:${myId}:${selectedPeerId}]] ${text}`
+          });
+          if (fallback.error) throw fallback.error;
+        }
+      } else {
+        const { error } = await window.sbClient.from('messages').insert({
+          sender_id: myId || null,
+          sender_name: myName,
+          body: `[[DM:${myId}:${selectedPeerId}]] ${text}`
+        });
+        if (error) throw error;
+      }
+
       inputEl.value = '';
+      emojiPicker.classList.remove('open');
       await loadMessages();
     } catch (err) {
-      console.error(err);
+      console.error('Erro ao enviar mensagem:', err);
     } finally {
       inputEl.disabled = false;
       inputEl.focus();
     }
   };
 
-  window.addEventListener('account-role-change', () => {
+  function syncChatVisibility() {
     const logged = Boolean(window.role);
     wrapper.hidden = !logged;
     if (!logged) {
       drawer.classList.remove('open');
+      emojiPicker.classList.remove('open');
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    } else {
+      loadChatUsers().catch(() => {});
     }
-  });
+  }
+
+  window.addEventListener('account-role-change', syncChatVisibility);
+  window.addEventListener('chat-role-change', syncChatVisibility);
 })();
