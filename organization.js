@@ -2,7 +2,7 @@
   const root = document.createElement('nav');
   root.className = 'organization-nav no-print'; root.hidden = true;
   root.setAttribute('aria-label', 'Organização da equipe');
-  root.innerHTML = `<div class="org-nav-group"><button type="button" id="agendaOpen"><i class="fa-regular fa-calendar" aria-hidden="true"></i> Agenda</button></div><div class="org-nav-group"><button type="button" id="usersOpen" hidden>Usuários</button><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
+  root.innerHTML = `<div id="orgAgendaLeft" class="org-nav-group org-agenda-solo"><button type="button" id="agendaOpen" title="Agenda" aria-label="Agenda"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span>Agenda</span></button></div><div id="orgAccountRight" class="org-nav-group org-account-group"><button type="button" id="usersOpen" hidden>Usuários</button><span id="accountLabel"></span><button type="button" id="accountLogout">Sair</button></div>`;
   document.body.prepend(root);
   const dialogs = document.createElement('div');
   dialogs.innerHTML = `
@@ -62,18 +62,34 @@
 
   window.refreshOwnerOptions = (selectedDesigners = []) => {
     const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
-    const designers = users.filter(u => String(u.role || '').toLowerCase() === 'projetista' && u.active !== false).map(u => [u.id, u.name]);
+    const designers = users
+      .filter(u => ['projetista', 'designer'].includes(String(u.role || '').trim().toLowerCase()) && u.active !== false)
+      .map(u => [u.id, u.name]);
     fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
+    fillSelect($('projetistaSelect'), designers, [['', designers.length ? 'Selecione um projetista...' : 'Nenhum projetista cadastrado no Supabase']]);
     const container = $('projetistaInput');
     if (container && selectedIds.size) {
       container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
         if (selectedIds.has(String(cb.value))) cb.checked = true;
       });
     }
+    if ($('projetistaSelect') && selectedIds.size) {
+      const firstId = [...selectedIds][0];
+      if ([...$('projetistaSelect').options].some(o => o.value === firstId)) {
+        $('projetistaSelect').value = firstId;
+      }
+    }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
-    const sellers = users.filter(u => String(u.role || '').toLowerCase() === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
-    fillSelect($('leadOwner'), sellers, [['', 'Administração']]);
-    if ($('leadOwnerField')) $('leadOwnerField').classList.toggle('hidden', role !== 'admin');
+    const sellers = users
+      .filter(u => ['vendedor', 'seller'].includes(String(u.role || '').trim().toLowerCase()))
+      .map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
+    const adminLabel = currentAccount?.name ? `Administração (${currentAccount.name})` : 'Administração';
+    fillSelect($('leadOwner'), sellers, [['', adminLabel]]);
+    const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+    if ($('leadOwnerField')) {
+      $('leadOwnerField').classList.toggle('hidden', !isSalesAdmin);
+      $('leadOwnerField').style.display = isSalesAdmin ? '' : 'none';
+    }
   };
   window.refreshOriginOptions = (savedOrigin) => {
     const select = $('origemInput');

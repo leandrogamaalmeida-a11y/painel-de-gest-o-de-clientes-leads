@@ -26,7 +26,7 @@
             right: 0;
             z-index: 65;
             display: flex;
-            align-items: center;
+            align-items: flex-start;
             justify-content: space-between;
             gap: 8px;
             padding: 10px 14px;
@@ -34,6 +34,8 @@
             font-size: 12px;
         }
         .organization-nav[hidden] { display: none !important; }
+        .organization-nav[hidden] #orgAgendaLeft,
+        .organization-nav[hidden] #orgAccountRight { display: none !important; }
         .org-nav-group {
             display: flex;
             align-items: center;
@@ -45,6 +47,31 @@
             padding: 6px 10px;
             box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
             pointer-events: auto;
+        }
+        #orgAgendaLeft {
+            position: fixed;
+            top: 10px;
+            left: 14px;
+            z-index: 66;
+            padding: 7px 12px;
+            border-radius: 14px;
+        }
+        #orgAgendaLeft #agendaOpen {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 7px 13px;
+            font-size: 13px;
+            border-radius: 10px;
+        }
+        #orgAgendaLeft #agendaOpen i {
+            font-size: 16px;
+        }
+        #orgAccountRight {
+            position: fixed;
+            top: 10px;
+            right: 14px;
+            z-index: 66;
         }
         .organization-nav button {
             background: #f59e0b;
@@ -418,8 +445,11 @@
                     <label class="mt-2 flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" id="leadClosed"> Proj. Fechado</label>
                 </div>
 
-                <fieldset>
+                <fieldset id="projetistaFieldset">
                     <legend class="text-xs font-semibold text-slate-700 uppercase mb-1">Projetistas responsáveis</legend>
+                    <select id="projetistaSelect" onchange="onProjetistaSelectChange(this.value)" class="w-full mb-1.5 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none">
+                        <option value="">Selecione um projetista...</option>
+                    </select>
                     <div id="projetistaInput" class="grid gap-1 max-h-36 overflow-y-auto bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm" onchange="toggleDesignResponsibilities()"></div>
                     <p class="text-xs text-slate-500 mt-1">Selecione todos os projetistas que terão acesso a este cliente.</p>
                 </fieldset>
@@ -1352,7 +1382,11 @@
             window.refreshOriginOptions?.();
             window.refreshOwnerOptions?.([]);
             const ownerField = document.getElementById('leadOwnerField');
-            if (ownerField) ownerField.classList.toggle('hidden', role !== 'admin');
+            const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+            if (ownerField) {
+                ownerField.classList.toggle('hidden', !isSalesAdmin);
+                ownerField.style.display = isSalesAdmin ? '' : 'none';
+            }
             const leadId = document.getElementById('leadId');
             if (leadId) leadId.value = '';
             syncNewLeadClosure();
@@ -1375,8 +1409,26 @@
             if (modal) modal.classList.add('hidden');
         }
 
+        function onProjetistaSelectChange(val) {
+            if (!val) return;
+            const container = document.getElementById('projetistaInput');
+            if (!container) return;
+            const cb = container.querySelector(`input[type="checkbox"][value="${CSS.escape(val)}"]`);
+            if (cb && !cb.checked) {
+                cb.checked = true;
+            }
+            toggleDesignResponsibilities();
+        }
+
         function selectedDesigners() {
-            return [...document.querySelectorAll('#projetistaInput input:checked')];
+            const checked = [...document.querySelectorAll('#projetistaInput input:checked')];
+            if (checked.length) return checked;
+            const sel = document.getElementById('projetistaSelect');
+            if (sel && sel.value) {
+                const opt = sel.selectedOptions?.[0];
+                return [{ value: sel.value, dataset: { name: opt ? opt.textContent : 'Projetista' } }];
+            }
+            return [];
         }
 
         function toggleDesignResponsibilities() {
@@ -1488,7 +1540,11 @@
 
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             const ownerField = document.getElementById('leadOwnerField');
-            if (ownerField) ownerField.classList.toggle('hidden', role !== 'admin');
+            const isSalesAdmin = ['admin', 'administracao', 'admin_vendas'].includes(String(role || '').toLowerCase());
+            if (ownerField) {
+                ownerField.classList.toggle('hidden', !isSalesAdmin);
+                ownerField.style.display = isSalesAdmin ? '' : 'none';
+            }
             window.refreshOwnerOptions?.(lead.designers || leadDesignerIds(lead).map(id => ({id, name: lead.projetista || 'Projetista'})));
             document.getElementById('leadOwner').value = lead.owner_id || '';
             document.getElementById('leadId').value = lead.id;
