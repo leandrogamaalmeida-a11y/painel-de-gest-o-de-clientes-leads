@@ -359,7 +359,7 @@
                 <h3 id="modalTitle" class="font-bold text-lg"><i class="fa-solid fa-user-plus mr-2 text-amber-400"></i>Novo Cliente / Lead</h3>
                 <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-white text-lg transition-colors cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
             </div>
-            <form id="leadForm" onsubmit="saveLead(event)" class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto"><label class="manager-only text-sm font-semibold">Responsável pelo cliente<select id="leadOwner" class="w-full border rounded-lg p-2 mt-1"><option value="">Administração</option></select></label>
+            <form id="leadForm" onsubmit="saveLead(event)" class="p-6 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto"><label id="leadOwnerField" class="manager-only md:col-span-2 text-xs font-semibold text-slate-700 uppercase">Vendedor Responsável pelo Cliente<select id="leadOwner" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 mt-1 text-sm font-normal text-slate-800 focus:ring-2 focus:ring-amber-500 focus:outline-none"><option value="">Administração</option></select></label>
                 <input type="hidden" id="leadId">
                 
                 <div>
@@ -1351,6 +1351,8 @@
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
             window.refreshOriginOptions?.();
             window.refreshOwnerOptions?.([]);
+            const ownerField = document.getElementById('leadOwnerField');
+            if (ownerField) ownerField.classList.toggle('hidden', role !== 'admin');
             const leadId = document.getElementById('leadId');
             if (leadId) leadId.value = '';
             syncNewLeadClosure();
@@ -1485,6 +1487,8 @@
             if (!lead) return;
 
             if (window.ensureUsersLoaded) await window.ensureUsersLoaded();
+            const ownerField = document.getElementById('leadOwnerField');
+            if (ownerField) ownerField.classList.toggle('hidden', role !== 'admin');
             window.refreshOwnerOptions?.(lead.designers || leadDesignerIds(lead).map(id => ({id, name: lead.projetista || 'Projetista'})));
             document.getElementById('leadOwner').value = lead.owner_id || '';
             document.getElementById('leadId').value = lead.id;

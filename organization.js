@@ -62,7 +62,7 @@
 
   window.refreshOwnerOptions = (selectedDesigners = []) => {
     const selectedIds = new Set((Array.isArray(selectedDesigners) ? selectedDesigners : []).map(d => String(typeof d === 'object' ? d.id : d)));
-    const designers = users.filter(u => u.role === 'projetista' && u.active !== false).map(u => [u.id, u.name]);
+    const designers = users.filter(u => String(u.role || '').toLowerCase() === 'projetista' && u.active !== false).map(u => [u.id, u.name]);
     fillSelect($('projetistaInput'), designers, [['', 'Sem projetista definido']]);
     const container = $('projetistaInput');
     if (container && selectedIds.size) {
@@ -71,8 +71,9 @@
       });
     }
     fillSelect($('designerFilter'), designers, [['', 'Todos os projetistas']]);
-    const sellers = users.filter(u => u.role === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
+    const sellers = users.filter(u => String(u.role || '').toLowerCase() === 'vendedor').map(u => [u.id, u.name + (u.active === false ? ' (inativo)' : '')]);
     fillSelect($('leadOwner'), sellers, [['', 'Administração']]);
+    if ($('leadOwnerField')) $('leadOwnerField').classList.toggle('hidden', role !== 'admin');
   };
   window.refreshOriginOptions = (savedOrigin) => {
     const select = $('origemInput');

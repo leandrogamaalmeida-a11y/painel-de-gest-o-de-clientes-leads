@@ -128,6 +128,56 @@
       justify-content: space-between;
       gap: 8px;
     }
+    .sk-msg-footer {
+      margin-top: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 10px;
+      color: #64748b;
+    }
+    .sk-msg-actions {
+      display: inline-flex;
+      gap: 6px;
+    }
+    .sk-msg-action-btn {
+      background: transparent;
+      border: none;
+      color: #64748b;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0 2px;
+      text-decoration: underline;
+    }
+    .sk-msg-action-btn:hover {
+      color: #0f172a;
+    }
+    .sk-msg-action-btn.delete:hover {
+      color: #dc2626;
+    }
+    .sk-butterfly-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 1px;
+      letter-spacing: -2px;
+      font-size: 11px;
+      line-height: 1;
+      user-select: none;
+    }
+    .sk-butterfly-status.sent {
+      opacity: 0.55;
+      filter: grayscale(70%);
+    }
+    .sk-butterfly-status.delivered {
+      opacity: 0.85;
+      filter: grayscale(20%);
+    }
+    .sk-butterfly-status.read {
+      opacity: 1;
+      filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.85));
+    }
     #skEmojiPicker {
       display: none;
       flex-wrap: wrap;
@@ -373,24 +423,135 @@
     updateChannelUI();
   }
 
+  const READ_RECEIPTS_KEY = 'sk_chat_read_receipts_v1';
+  const EDITED_MSGS_KEY = 'sk_chat_edited_msgs_v1';
+  const DELETED_MSGS_KEY = 'sk_chat_deleted_msgs_v1';
+
+  function loadJsonMap(key) {
+    try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (_) { return {}; }
+  }
+
+  function saveJsonMap(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+  }
+
+  function markVisibleMessagesRead(visibleRows) {
+    const myId = getMyId();
+    if (!myId) return false;
+    const receipts = loadJsonMap(READ_RECEIPTS_KEY);
+    let changed = false;
+    for (const m of visibleRows) {
+      if (!m.id) continue;
+      if (m.sender_id && m.sender_id !== myId) {
+        const readers = Array.isArray(receipts[m.id]) ? receipts[m.id] : [];
+        if (!readers.includes(myId)) {
+          receipts[m.id] = [...readers, myId];
+          changed = true;
+        }
+      }
+    }
+    if (changed) saveJsonMap(READ_RECEIPTS_KEY, receipts);
+    return changed;
+  }
+
+  function getButterflyStatus(msg, isMine) {
+    if (!isMine) return null;
+    const myId = getMyId();
+    const receipts = loadJsonMap(READ_RECEIPTS_KEY);
+    const readers = Array.isArray(receipts[msg.id]) ? receipts[msg.id].filter(id => id !== myId) : [];
+
+    if (msg.recipient_id) {
+      const peerRead = readers.includes(msg.recipient_id);
+      if (peerRead) {
+        return { cls: 'read', icons: '🦋🦋', label: 'Lida' };
+      }
+      if (drawer.classList.contains('open')) {
+        return { cls: 'delivered', icons: '🦋🦋', label: 'Recebida' };
+      }
+      return { cls: 'sent', icons: '🦋', label: 'Enviada' };
+    }
+
+    if (readers.length > 0) {
+      return { cls: 'read', icons: '🦋🦋', label: `Lida por ${readers.length}` };
+    }
+    if (drawer.classList.contains('open')) {
+      return { cls: 'delivered', icons: '🦋🦋', label: 'Recebida' };
+    }
+    return { cls: 'sent', icons: '🦋', label: 'Enviada' };
+  }
+
   function decodeMessage(row) {
     const rawBody = String(row.body || '');
+    let senderId = row.sender_id || '';
+    let recipientId = row.recipient_id || null;
+    let cleanBody = rawBody;
+
     // Fallback compatibility when recipient_id column is not yet created in Supabase:
     // encodes direct messages as [[DM:<sender_id>:<recipient_id>]] <text>
-    const dmMatch = rawBody.match(/^\[\[DM:([^:\]]+):([^\]]+)\]\]\s*(.*)$/s);
+    const dmMatch = cleanBody.match(/^\[\[DM:([^:\]]+):([^\]]+)\]\]\s*(.*)$/s);
     if (dmMatch) {
-      return {
-        ...row,
-        sender_id: row.sender_id || dmMatch[1],
-        recipient_id: dmMatch[2],
-        cleanBody: dmMatch[3]
-      };
+      senderId = senderId || dmMatch[1];
+      recipientId = dmMatch[2];
+      cleanBody = dmMatch[3];
     }
+
+    const editedMap = loadJsonMap(EDITED_MSGS_KEY);
+    const deletedMap = loadJsonMap(DELETED_MSGS_KEY);
+    const isDeleted = Boolean(row.id && deletedMap[row.id]);
+    const isEdited = Boolean(row.id && editedMap[row.id] && !isDeleted);
+
+    if (isDeleted) {
+      cleanBody = 'Mensagem apagada';
+    } else if (isEdited) {
+      cleanBody = editedMap[row.id];
+    }
+
     return {
       ...row,
-      recipient_id: row.recipient_id || null,
-      cleanBody: rawBody
+      sender_id: senderId,
+      recipient_id: recipientId,
+      cleanBody,
+      isDeleted,
+      isEdited
     };
+  }
+
+  async function editOwnMessage(msg) {
+    if (!msg || !msg.id || msg.isDeleted) return;
+    const updatedText = window.prompt('Editar mensagem:', msg.cleanBody || '');
+    if (updatedText === null) return;
+    const trimmed = updatedText.trim();
+    if (!trimmed) return;
+
+    const editedMap = loadJsonMap(EDITED_MSGS_KEY);
+    editedMap[msg.id] = trimmed;
+    saveJsonMap(EDITED_MSGS_KEY, editedMap);
+
+    if (window.sbClient) {
+      try {
+        const bodyToStore = msg.recipient_id && !supportsRecipientColumn
+          ? `[[DM:${msg.sender_id || getMyId()}:${msg.recipient_id}]] ${trimmed}`
+          : trimmed;
+        await window.sbClient.from('messages').update({ body: bodyToStore }).eq('id', msg.id);
+      } catch (_) {}
+    }
+    await loadMessages();
+  }
+
+  async function deleteOwnMessage(msg) {
+    if (!msg || !msg.id) return;
+    if (!window.confirm('Excluir esta mensagem?')) return;
+
+    const deletedMap = loadJsonMap(DELETED_MSGS_KEY);
+    deletedMap[msg.id] = true;
+    saveJsonMap(DELETED_MSGS_KEY, deletedMap);
+
+    if (window.sbClient) {
+      try {
+        await window.sbClient.from('messages').delete().eq('id', msg.id);
+      } catch (_) {}
+    }
+    await loadMessages();
   }
 
   function renderMessages(rawRows) {
@@ -407,6 +568,10 @@
         (m.sender_id === selectedPeerId && m.recipient_id === myId)
       );
     });
+
+    if (drawer.classList.contains('open')) {
+      markVisibleMessagesRead(visible);
+    }
 
     if (!visible.length) {
       const empty = document.createElement('p');
@@ -428,13 +593,50 @@
       const author = document.createElement('strong');
       author.textContent = isMine ? 'Você' : (m.sender_name || 'Equipe');
       const time = document.createElement('span');
-      time.textContent = formatTime(m.created_at);
+      time.textContent = formatTime(m.created_at) + (m.isEdited ? ' · editada' : '');
       meta.append(author, time);
 
       const text = document.createElement('div');
       text.style.whiteSpace = 'pre-wrap';
+      if (m.isDeleted) {
+        text.style.fontStyle = 'italic';
+        text.style.color = '#64748b';
+      }
       text.textContent = m.cleanBody;
       card.append(meta, text);
+
+      if (isMine && !m.isDeleted) {
+        const footer = document.createElement('div');
+        footer.className = 'sk-msg-footer';
+
+        const actions = document.createElement('div');
+        actions.className = 'sk-msg-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'sk-msg-action-btn';
+        editBtn.textContent = 'Editar';
+        editBtn.onclick = () => editOwnMessage(m);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'sk-msg-action-btn delete';
+        delBtn.textContent = 'Excluir';
+        delBtn.onclick = () => deleteOwnMessage(m);
+
+        actions.append(editBtn, delBtn);
+
+        const st = getButterflyStatus(m, true);
+        const statusSpan = document.createElement('span');
+        statusSpan.className = `sk-butterfly-status ${st.cls}`;
+        statusSpan.title = st.label;
+        statusSpan.setAttribute('aria-label', st.label);
+        statusSpan.textContent = st.icons;
+
+        footer.append(actions, statusSpan);
+        card.appendChild(footer);
+      }
+
       listEl.appendChild(card);
     }
     listEl.scrollTop = listEl.scrollHeight;
