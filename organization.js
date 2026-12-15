@@ -104,14 +104,14 @@
     const owner = role === 'vendedor' ? currentAccount : users.find(u=>u.id === $('leadOwner')?.value);
     const registeredOwner = users.find(user => user.id === owner?.id);
     const platform = owner?.role === 'vendedor' ? (registeredOwner?.platform ?? owner.platform)?.trim() : '';
-    const origins = ['Porta', platform || 'Google', 'Parceiro', 'Indicação'];
+    const origins = ['Porta', platform || 'Google', 'Instagram', 'Parceiro', 'Indicação'];
     const entries = [...new Set(origins)];
     if (savedOrigin && !entries.includes(savedOrigin)) entries.push(savedOrigin);
     select.replaceChildren(...entries.map(value => { const option = new Option(value,value); if (value === platform || value === savedOrigin) option.dataset.platform='true'; return option; }));
     if (entries.includes(savedOrigin || previous)) select.value = savedOrigin || previous;
     else select.value = 'Porta';
     const filter = $('originFilter');
-    fillSelect(filter,[...new Set(['Porta','Google','Parceiro','Indicação',...users.map(u=>u.platform).filter(Boolean),currentAccount?.platform,...globalLeads.map(l=>l.origem)].filter(Boolean))].map(value=>[value,value]),[['','Todas as Origens']]);
+    fillSelect(filter,[...new Set(['Porta','Google','Instagram','Parceiro','Indicação',...users.map(u=>u.platform).filter(Boolean),currentAccount?.platform,...globalLeads.map(l=>l.origem)].filter(Boolean))].map(value=>[value,value]),[['','Todas as Origens']]);
   };
   $('leadOwner')?.addEventListener('change',()=>window.refreshOriginOptions());
   function updatePlatformField() { if ($('userPlatformField') && $('userRole')) $('userPlatformField').hidden = $('userRole').value !== 'vendedor'; }
