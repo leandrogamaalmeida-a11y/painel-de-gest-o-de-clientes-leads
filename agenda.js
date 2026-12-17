@@ -23,6 +23,7 @@
   let month = selected.slice(0, 7);
   let requestId = 0;
   let saving = false;
+  let lastCloudError = '';
 
   const $ = id => document.getElementById(id);
 
@@ -60,7 +61,7 @@
     return ['pos_vendas', 'admin_pos_vendas'].includes(r) ? 'pos_vendas' : 'vendas';
   }
 
-  function readAllStoredAppointments() {
+  function readLocalCache() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -70,7 +71,7 @@
     }
   }
 
-  function writeAllStoredAppointments(list) {
+  function writeLocalCache(list) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
     } catch (_) {}
@@ -103,42 +104,66 @@
     };
   }
 
-  function getMergedAppointmentsForSector(remoteRows) {
-    const sector = currentSector();
-    const byId = new Map();
-
-    for (const item of readAllStoredAppointments()) {
-      const norm = normalizeAppointment(item);
-      if (norm) byId.set(norm.id, norm);
+  function getSupabaseClient() {
+    if (window.sbClient) return window.sbClient;
+    if (window.supabase?.createClient && typeof SUPABASE_URL !== 'undefined' && typeof SUPABASE_ANON_KEY !== 'undefined') {
+      window.sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      });
+      return window.sbClient;
     }
-
-    for (const item of (Array.isArray(remoteRows) ? remoteRows : [])) {
-      const norm = normalizeAppointment(item);
-      if (norm) {
-        const existing = byId.get(norm.id);
-        byId.set(norm.id, existing ? { ...norm, sector: existing.sector || norm.sector } : norm);
-      }
-    }
-
-    const mergedAll = [...byId.values()];
-    writeAllStoredAppointments(mergedAll);
-
-    return mergedAll
-      .filter(a => a.sector === sector)
-      .sort((a, b) => (a.day + ' ' + a.time).localeCompare(b.day + ' ' + b.time));
+    return null;
   }
 
-  async function fetchAppointmentsFromCloud() {
-    const sb = window.sbClient;
-    if (!sb) return null;
+  async function waitForSupabaseSession(maxWaitMs = 2500) {
+    const sb = getSupabaseClient();
+    if (!sb?.auth) return null;
+    const start = Date.now();
+    while (Date.now() - start < maxWaitMs) {
+      try {
+        const { data } = await sb.auth.getSession();
+        if (data?.session) return data.session;
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 200));
+    }
+    return null;
+  }
+
+  async function fetchCloudAppointments() {
+    const sb = getSupabaseClient();
+    if (!sb) throw new Error('Cliente Supabase não encontrado.');
     const { data, error } = await sb.from('appointments').select('*');
     if (error) throw error;
     return Array.isArray(data) ? data : [];
   }
 
-  async function persistAppointmentToCloud(record, mode = 'insert') {
-    const sb = window.sbClient;
-    if (!sb) return;
+  function buildAppointmentsForCurrentSector(remoteRows, includeLocalFallback = false) {
+    const sector = currentSector();
+    const byId = new Map();
+
+    if (includeLocalFallback) {
+      for (const item of readLocalCache()) {
+        const norm = normalizeAppointment(item);
+        if (norm) byId.set(norm.id, norm);
+      }
+    }
+
+    if (Array.isArray(remoteRows)) {
+      for (const item of remoteRows) {
+        const norm = normalizeAppointment(item);
+        if (norm) byId.set(norm.id, norm);
+      }
+      writeLocalCache([...byId.values()]);
+    }
+
+    return [...byId.values()]
+      .filter(a => a.sector === sector)
+      .sort((a, b) => (a.day + ' ' + a.time).localeCompare(b.day + ' ' + b.time));
+  }
+
+  async function saveAppointmentToCloud(record, mode = 'insert') {
+    const sb = getSupabaseClient();
+    if (!sb) throw new Error('Supabase não inicializado.');
 
     const fullRow = {
       id: record.id,
@@ -169,8 +194,9 @@
       return;
     }
 
-    let { error } = await sb.from('appointments').insert(fullRow);
-    if (error) {
+    // Tenta inserir com o registro completo; se alguma coluna opcional não existir na tabela, tenta variações compatíveis
+    let res = await sb.from('appointments').insert(fullRow).select().maybeSingle();
+    if (res.error) {
       const coreRow = {
         id: record.id,
         day: record.day,
@@ -181,9 +207,12 @@
         owner_name: record.owner_name || 'Equipe',
         owner_role: record.owner_role
       };
-      const r1 = await sb.from('appointments').insert(coreRow);
+      if (/invalid input syntax for type uuid/i.test(res.error.message || '')) {
+        delete coreRow.id;
+      }
+      const r1 = await sb.from('appointments').insert(coreRow).select().maybeSingle();
       if (!r1.error) {
-        error = null;
+        res = r1;
       } else {
         const minRow = {
           day: record.day,
@@ -191,11 +220,18 @@
           priority: record.priority,
           body: record.body
         };
-        const r2 = await sb.from('appointments').insert(minRow);
-        error = r2.error || null;
+        const r2 = await sb.from('appointments').insert(minRow).select().maybeSingle();
+        if (!r2.error) {
+          res = r2;
+        } else {
+          throw new Error(r2.error.message || res.error.message || 'Erro ao salvar no Supabase.');
+        }
       }
     }
-    if (error) throw error;
+
+    if (res.data?.id && String(res.data.id) !== String(record.id)) {
+      record.id = String(res.data.id);
+    }
   }
 
   function ensureAgendaTrigger() {
@@ -259,8 +295,8 @@
                     <option value="urgente">Vermelho · Urgente</option>
                   </select>
                 </label>
-                <label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o compromisso para deixar armazenado…" required></textarea></label>
-                <p class="org-muted">Os compromissos ficam armazenados e visíveis para toda a equipe do seu setor.</p>
+                <label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o compromisso…" required></textarea></label>
+                <p class="org-muted">Os compromissos ficam salvos na nuvem para todos do seu setor acompanharem em qualquer navegador.</p>
                 <div class="org-fields">
                   <button class="org-primary" type="submit" id="appointmentSave">Adicionar compromisso</button>
                   <button type="button" id="appointmentCancel" hidden>Cancelar edição</button>
@@ -304,8 +340,8 @@
     const sec = currentSector();
     if ($('agendaScope')) {
       $('agendaScope').textContent = sec === 'pos_vendas'
-        ? 'Agenda do Pós-Vendas: compromissos armazenados apenas para membros do Pós-Vendas (Administrador - Pós-vendas e Pós-vendas).'
-        : 'Agenda de Vendas: compromissos armazenados apenas para membros de Vendas (Administrador - Vendas, Vendedor e Projetista).';
+        ? 'Agenda do Pós-Vendas: visível apenas para membros do Pós-Vendas (Administrador - Pós-vendas e Pós-vendas).'
+        : 'Agenda de Vendas: visível apenas para membros de Vendas (Administrador - Vendas, Vendedor e Projetista).';
     }
     populateSectorOwnerFilter();
   }
@@ -394,7 +430,7 @@
     if (!entries.length) {
       const empty = document.createElement('p');
       empty.className = 'org-empty';
-      empty.textContent = 'Nenhum compromisso armazenado nesta data. Adicione um compromisso abaixo.';
+      empty.textContent = 'Nenhum compromisso nesta data. Adicione um compromisso abaixo.';
       container.append(empty);
       return;
     }
@@ -431,19 +467,20 @@
         remove.type = 'button';
         remove.textContent = 'Excluir';
         remove.onclick = async () => {
-          if (!confirm('Excluir este compromisso armazenado da agenda?')) return;
+          if (!confirm('Excluir este compromisso da agenda?')) return;
           remove.disabled = true;
-          const remaining = readAllStoredAppointments().filter(a => String(a.id) !== String(entry.id));
-          writeAllStoredAppointments(remaining);
-          appointments = appointments.filter(a => String(a.id) !== String(entry.id));
-          if ($('appointmentId').value === entry.id) resetEditor();
-          renderCalendar();
-          renderDay();
           try {
-            await persistAppointmentToCloud(entry, 'delete');
-            if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso removido.';
-          } catch (_) {
-            if ($('agendaStatus')) $('agendaStatus').textContent = 'Removido localmente.';
+            await saveAppointmentToCloud(entry, 'delete');
+            const remaining = readLocalCache().filter(a => String(a.id) !== String(entry.id));
+            writeLocalCache(remaining);
+            appointments = appointments.filter(a => String(a.id) !== String(entry.id));
+            if ($('appointmentId').value === entry.id) resetEditor();
+            renderCalendar();
+            renderDay();
+            if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso excluído.';
+          } catch (e) {
+            if ($('agendaStatus')) $('agendaStatus').textContent = 'Erro ao excluir na nuvem: ' + (e.message || 'verifique permissões');
+            remove.disabled = false;
           }
         };
         actions.append(edit, remove);
@@ -458,29 +495,27 @@
     updateScopeText();
     const req = ++requestId;
 
-    // Carrega imediatamente do armazenamento local para exibição instantânea e estável
-    appointments = getMergedAppointmentsForSector([]);
-    renderCalendar();
-    renderDay();
+    await waitForSupabaseSession(2000);
+    if (req !== requestId) return;
 
-    if (!currentRole()) return;
+    if ($('agendaStatus')) $('agendaStatus').textContent = 'Sincronizando compromissos da nuvem…';
 
     try {
-      const remote = await fetchAppointmentsFromCloud();
+      const remote = await fetchCloudAppointments();
       if (req !== requestId) return;
-      if (Array.isArray(remote)) {
-        appointments = getMergedAppointmentsForSector(remote);
-        renderCalendar();
-        renderDay();
-      }
+      lastCloudError = '';
+      appointments = buildAppointmentsForCurrentSector(remote, false);
+      renderCalendar();
+      renderDay();
       if ($('agendaStatus')) $('agendaStatus').textContent = '';
     } catch (e) {
       if (req !== requestId) return;
-      appointments = getMergedAppointmentsForSector([]);
+      lastCloudError = e?.message || 'Erro ao ler tabela appointments';
+      appointments = buildAppointmentsForCurrentSector(null, true);
       renderCalendar();
       renderDay();
       if ($('agendaStatus')) {
-        $('agendaStatus').textContent = 'Compromissos armazenados localmente neste navegador.';
+        $('agendaStatus').textContent = 'Aviso de nuvem: ' + lastCloudError + ' (exibindo cache local deste navegador).';
       }
     }
   }
@@ -573,6 +608,7 @@
         if (saving) return;
         saving = true;
         if ($('appointmentSave')) $('appointmentSave').disabled = true;
+        if ($('agendaStatus')) $('agendaStatus').textContent = 'Salvando na nuvem…';
 
         const existingId = $('appointmentId')?.value || '';
         const day = $('appointmentDay')?.value || selected;
@@ -602,28 +638,20 @@
           owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor')
         };
 
-        // Armazena imediatamente no localStorage e na memória da agenda
-        const allStored = readAllStoredAppointments().filter(x => String(x.id) !== String(record.id));
-        allStored.push(record);
-        writeAllStoredAppointments(allStored);
-
-        selected = day;
-        setMonth(day.slice(0, 7));
-        appointments = getMergedAppointmentsForSector([]);
-        resetEditor();
-        renderCalendar();
-        renderDay();
-
-        if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso armazenado com sucesso.';
-
-        // Tenta persistir também na nuvem (Supabase) sem apagar o que já ficou armazenado
         try {
-          if (currentRole()) {
-            await persistAppointmentToCloud(record, existingId ? 'update' : 'insert');
-          }
-        } catch (_) {
+          await saveAppointmentToCloud(record, existingId ? 'update' : 'insert');
+          const allStored = readLocalCache().filter(x => String(x.id) !== String(record.id));
+          allStored.push(record);
+          writeLocalCache(allStored);
+
+          selected = day;
+          setMonth(day.slice(0, 7));
+          resetEditor();
+          await syncAgenda();
+          if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso salvo na nuvem.';
+        } catch (e) {
           if ($('agendaStatus')) {
-            $('agendaStatus').textContent = 'Compromisso armazenado neste navegador.';
+            $('agendaStatus').textContent = 'Não foi possível salvar na nuvem: ' + (e.message || 'verifique a tabela appointments e as políticas RLS no Supabase') + '.';
           }
         } finally {
           saving = false;
@@ -645,6 +673,12 @@
   window.addEventListener('chat-role-change', onRoleChange);
   document.addEventListener('DOMContentLoaded', () => {
     bindEvents();
+    const sb = getSupabaseClient();
+    if (sb?.auth?.onAuthStateChange) {
+      sb.auth.onAuthStateChange((_event, session) => {
+        if (session) syncAgenda().catch(() => {});
+      });
+    }
     syncAgenda().catch(() => {});
   });
 
