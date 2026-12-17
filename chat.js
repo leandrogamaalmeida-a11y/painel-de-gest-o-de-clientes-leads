@@ -2,6 +2,7 @@
   const MSG_STORE_KEY = 'sk_chat_messages_v1';
   const READ_STORE_KEY = 'sk_chat_read_ids_v1';
   const DELIVERED_STORE_KEY = 'sk_chat_delivered_ids_v1';
+  const BROADCAST_BUS_NAME = 'sk_chat_tab_bus_v1';
 
   const BUTTERFLY_SVG = `<svg class="sk-butterfly" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 10.6C10.5 7.4 6.8 5.2 4.1 6.3c-2.1.8-2.6 3.5-1.1 5.3.9 1.1 2.3 1.4 3.6 1.2-1.8.8-2.9 2.6-2.3 4.5.6 1.8 2.6 2.5 4.4 1.6 1.6-.8 2.8-2.8 3.2-5.4.4 2.6 1.6 4.6 3.2 5.4 1.8.9 3.8.2 4.4-1.6.6-1.9-.5-3.7-2.3-4.5 1.3.2 2.7-.1 3.6-1.2 1.5-1.8 1-4.5-1.1-5.3-2.7-1.1-6.4 1.1-7.9 4.3z"/></svg>`;
 
@@ -17,6 +18,9 @@
   let isUpdatingDom = false;
   let lastBannerText = '';
   let broadcastChannel = null;
+  let isBroadcastReady = false;
+  let pendingBroadcastQueue = [];
+  let tabBus = null;
 
   const $ = id => document.getElementById(id);
 
@@ -29,13 +33,25 @@
     return null;
   }
 
+  function currentUserObj() {
+    return (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
+  }
+
   function currentUserId() {
-    const u = (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
+    const u = currentUserObj();
     return String(u?.id || u?.user_id || u?.email || u?.name || 'eu').trim();
   }
 
+  function currentUserAliases() {
+    const u = currentUserObj();
+    if (!u) return ['eu'];
+    return [u.id, u.user_id, u.email, u.name]
+      .filter(Boolean)
+      .map(v => String(v).trim().toLowerCase());
+  }
+
   function currentUserName() {
-    const u = (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
+    const u = currentUserObj();
     return String(u?.name || u?.email || 'Você').trim();
   }
 
@@ -43,8 +59,12 @@
     const list = Array.isArray(window._cachedProfiles) && window._cachedProfiles.length
       ? window._cachedProfiles
       : (typeof window.getLoadedUsers === 'function' ? window.getLoadedUsers() : []);
-    const me = currentUserId();
-    return (Array.isArray(list) ? list : []).filter(u => u && String(u.id || u.email || u.name) !== me && u.active !== false);
+    const meAliases = new Set(currentUserAliases());
+    return (Array.isArray(list) ? list : []).filter(u => {
+      if (!u || u.active === false) return false;
+      const aliases = [u.id, u.user_id, u.email, u.name].filter(Boolean).map(v => String(v).trim().toLowerCase());
+      return !aliases.some(a => meAliases.has(a));
+    });
   }
 
   function formatUserOptionLabel(u) {
@@ -282,26 +302,41 @@
   }
 
   function messageMatchesChannel(msg) {
-    const channel = msg.channel || (msg.recipient_id ? String(msg.recipient_id) : 'general');
+    const channel = String(msg.channel || (msg.recipient_id ? msg.recipient_id : 'general')).trim();
     if (activeChannel === 'general') {
-      return channel === 'general';
+      return channel === 'general' || !msg.recipient_id;
     }
-    const me = currentUserId();
-    const sender = String(msg.sender_id || '');
-    const recipient = String(msg.recipient_id || channel || '');
-    return (sender === me && recipient === activeChannel) || (sender === activeChannel && (!recipient || recipient === me || recipient === activeChannel));
+    const meAliases = new Set(currentUserAliases());
+    const sender = String(msg.sender_id || '').trim().toLowerCase();
+    const recipient = String(msg.recipient_id || channel || '').trim().toLowerCase();
+    const target = activeChannel.trim().toLowerCase();
+    return (meAliases.has(sender) && recipient === target) || (sender === target && (!recipient || meAliases.has(recipient) || recipient === target));
+  }
+
+  function flushBroadcastQueue() {
+    if (!broadcastChannel || !isBroadcastReady || !pendingBroadcastQueue.length) return;
+    while (pendingBroadcastQueue.length) {
+      const item = pendingBroadcastQueue.shift();
+      try {
+        broadcastChannel.send(item);
+      } catch (_) {}
+    }
+  }
+
+  function emitBroadcast(event, payload) {
+    const packet = { type: 'broadcast', event, payload };
+    if (tabBus) {
+      try { tabBus.postMessage(packet); } catch (_) {}
+    }
+    if (broadcastChannel && isBroadcastReady) {
+      try { broadcastChannel.send(packet); } catch (_) {}
+    } else {
+      pendingBroadcastQueue.push(packet);
+    }
   }
 
   function sendMessageToCloud(newMsg) {
-    if (broadcastChannel) {
-      try {
-        broadcastChannel.send({
-          type: 'broadcast',
-          event: 'chat_msg',
-          payload: newMsg
-        });
-      } catch (_) {}
-    }
+    emitBroadcast('chat_msg', newMsg);
 
     const sb = getSupabase();
     if (!sb) return;
@@ -316,8 +351,12 @@
       status: 'sent'
     };
 
-    sb.from('messages').insert(fullPayload).then(({ error }) => {
+    sb.from('messages').insert(fullPayload).select().then(({ data, error }) => {
       if (!error) {
+        const savedRow = Array.isArray(data) && data[0] ? data[0] : null;
+        if (savedRow?.id && String(savedRow.id) !== String(newMsg.id)) {
+          newMsg.server_id = savedRow.id;
+        }
         newMsg.delivered = true;
         newMsg.status = 'delivered';
         persistSets();
@@ -325,14 +364,16 @@
         renderAll();
         return;
       }
+
       sb.from('messages').insert({
-        id: newMsg.id,
         body: newMsg.body,
         sender_id: newMsg.sender_id,
         sender_name: newMsg.sender_name,
         status: 'sent'
-      }).then(({ error: err2 }) => {
+      }).select().then(({ data: d2, error: err2 }) => {
         if (!err2) {
+          const savedRow = Array.isArray(d2) && d2[0] ? d2[0] : null;
+          if (savedRow?.id) newMsg.server_id = savedRow.id;
           newMsg.delivered = true;
           newMsg.status = 'delivered';
           persistSets();
@@ -427,7 +468,7 @@
       const editBtn = e.target.closest('.sk-msg-edit-btn');
       if (editBtn) {
         const msgId = editBtn.getAttribute('data-id');
-        const target = cachedMessages.find(m => String(m.id) === String(msgId));
+        const target = cachedMessages.find(m => String(m.id) === String(msgId) || String(m.server_id || '') === String(msgId));
         if (!target) return;
         const currentTxt = target.text || target.body || '';
         const updated = prompt('Editar mensagem:', currentTxt);
@@ -439,8 +480,9 @@
           renderFallbackMessages();
           renderAll();
           const sb = getSupabase();
-          if (sb) sb.from('messages').update({ body: target.body }).eq('id', target.id).then(() => {}, () => {});
-          if (broadcastChannel) broadcastChannel.send({ type: 'broadcast', event: 'chat_edit', payload: target }).catch(() => {});
+          const dbId = target.server_id || target.id;
+          if (sb) sb.from('messages').update({ body: target.body }).eq('id', dbId).then(() => {}, () => {});
+          emitBroadcast('chat_edit', target);
         }
         return;
       }
@@ -449,13 +491,15 @@
       if (delBtn) {
         const msgId = delBtn.getAttribute('data-id');
         if (!msgId || !confirm('Excluir esta mensagem?')) return;
-        cachedMessages = cachedMessages.filter(m => String(m.id) !== String(msgId));
+        const target = cachedMessages.find(m => String(m.id) === String(msgId) || String(m.server_id || '') === String(msgId));
+        const dbId = target?.server_id || msgId;
+        cachedMessages = cachedMessages.filter(m => String(m.id) !== String(msgId) && String(m.server_id || '') !== String(msgId));
         persistSets();
         renderFallbackMessages();
         renderAll();
         const sb = getSupabase();
-        if (sb) sb.from('messages').delete().eq('id', msgId).then(() => {}, () => {});
-        if (broadcastChannel) broadcastChannel.send({ type: 'broadcast', event: 'chat_delete', payload: { id: msgId } }).catch(() => {});
+        if (sb) sb.from('messages').delete().eq('id', dbId).then(() => {}, () => {});
+        emitBroadcast('chat_delete', { id: msgId, server_id: dbId });
       }
     });
   }
@@ -565,13 +609,12 @@
   }
 
   function isIncomingMessage(msg) {
-    const meId = currentUserId();
-    const meName = currentUserName().toLowerCase();
-    const senderId = String(msg?.sender_id ?? msg?.from_id ?? msg?.user_id ?? msg?.owner_id ?? '').trim();
+    const meAliases = new Set(currentUserAliases());
+    const senderId = String(msg?.sender_id ?? msg?.from_id ?? msg?.user_id ?? msg?.owner_id ?? '').trim().toLowerCase();
     const senderName = String(msg?.sender_name ?? msg?.from_name ?? msg?.user_name ?? msg?.author ?? '').trim().toLowerCase();
     if (msg?.isSelf === true || msg?.fromSelf === true) return false;
-    if (meId && senderId && meId === senderId) return false;
-    if (meName && senderName && meName === senderName) return false;
+    if (senderId && meAliases.has(senderId)) return false;
+    if (senderName && meAliases.has(senderName)) return false;
     return true;
   }
 
@@ -603,7 +646,7 @@
       if (!deliveredIds.has(id)) { deliveredIds.add(id); m.delivered = true; changed = true; }
       if (!readIds.has(id)) {
         readIds.add(id); m.read = true; m.status = 'read'; changed = true;
-        if (sb) sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.id).then(() => {}, () => {});
+        if (sb) sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.server_id || m.id).then(() => {}, () => {});
       }
     }
     if (changed) {
@@ -623,7 +666,7 @@
         deliveredIds.add(id); m.delivered = true;
         if (getMessageStatus(m) === 'sent') m.status = 'delivered';
         changed = true;
-        if (sb) sb.from('messages').update({ delivered: true }).eq('id', m.id).then(() => {}, () => {});
+        if (sb) sb.from('messages').update({ delivered: true }).eq('id', m.server_id || m.id).then(() => {}, () => {});
       }
     }
     if (changed) persistSets();
@@ -734,12 +777,24 @@
     if (!sb) return;
     for (const table of ['messages', 'chat_messages']) {
       try {
-        const { data, error } = await sb.from(table).select('*').order('created_at', { ascending: true });
+        const { data, error } = await sb.from(table).select('*');
         if (!error && Array.isArray(data)) {
           ingestMessages(data, false);
           return;
         }
       } catch (_) {}
+    }
+  }
+
+  function handleIncomingBusPacket(event, payload) {
+    if (event === 'chat_msg' && payload && isIncomingMessage(payload)) {
+      ingestMessages([payload], true);
+    } else if (event === 'chat_edit' && payload?.id) {
+      ingestMessages([payload], false);
+    } else if (event === 'chat_delete' && (payload?.id || payload?.server_id)) {
+      cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.id) && String(m.server_id || '') !== String(payload.server_id || payload.id));
+      persistSets();
+      renderAll();
     }
   }
 
@@ -758,32 +813,36 @@
       renderAll();
     });
 
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        tabBus = new BroadcastChannel(BROADCAST_BUS_NAME);
+        tabBus.onmessage = ({ data }) => {
+          if (data?.event) handleIncomingBusPacket(data.event, data.payload);
+        };
+      } catch (_) {}
+    }
+
     const sb = getSupabase();
     if (sb && typeof sb.channel === 'function') {
       try {
         broadcastChannel = sb.channel('sk-chat-live-broadcast');
         broadcastChannel
-          .on('broadcast', { event: 'chat_msg' }, ({ payload }) => {
-            if (payload && isIncomingMessage(payload)) ingestMessages([payload], true);
-          })
-          .on('broadcast', { event: 'chat_edit' }, ({ payload }) => {
-            if (payload?.id) ingestMessages([payload], false);
-          })
-          .on('broadcast', { event: 'chat_delete' }, ({ payload }) => {
-            if (payload?.id) {
-              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.id));
-              persistSets();
-              renderAll();
+          .on('broadcast', { event: 'chat_msg' }, ({ payload }) => handleIncomingBusPacket('chat_msg', payload))
+          .on('broadcast', { event: 'chat_edit' }, ({ payload }) => handleIncomingBusPacket('chat_edit', payload))
+          .on('broadcast', { event: 'chat_delete' }, ({ payload }) => handleIncomingBusPacket('chat_delete', payload))
+          .subscribe(status => {
+            if (status === 'SUBSCRIBED') {
+              isBroadcastReady = true;
+              flushBroadcastQueue();
             }
-          })
-          .subscribe();
+          });
       } catch (_) {}
 
       try {
         sb.channel('sk-chat-status-watcher')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
             if (payload?.eventType === 'DELETE' && payload?.old?.id) {
-              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.old.id));
+              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.old.id) && String(m.server_id || '') !== String(payload.old.id));
               persistSets();
               renderAll();
             } else if (payload?.new) {
