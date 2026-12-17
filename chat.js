@@ -16,8 +16,18 @@
   let activeChannel = 'general';
   let isUpdatingDom = false;
   let lastBannerText = '';
+  let broadcastChannel = null;
 
   const $ = id => document.getElementById(id);
+
+  function getSupabase() {
+    if (window.sbClient && typeof window.sbClient.from === 'function') return window.sbClient;
+    for (const key of ['supabaseClient', 'sb', 'client', 'db']) {
+      const candidate = window[key];
+      if (candidate && typeof candidate.from === 'function') return candidate;
+    }
+    return null;
+  }
 
   function currentUserId() {
     const u = (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
@@ -282,10 +292,21 @@
     return (sender === me && recipient === activeChannel) || (sender === activeChannel && (!recipient || recipient === me || recipient === activeChannel));
   }
 
-  function sendMessageToSupabase(newMsg) {
-    const sb = window.sbClient;
+  function sendMessageToCloud(newMsg) {
+    if (broadcastChannel) {
+      try {
+        broadcastChannel.send({
+          type: 'broadcast',
+          event: 'chat_msg',
+          payload: newMsg
+        });
+      } catch (_) {}
+    }
+
+    const sb = getSupabase();
     if (!sb) return;
-    const payloadWithChannel = {
+
+    const fullPayload = {
       id: newMsg.id,
       body: newMsg.body,
       sender_id: newMsg.sender_id,
@@ -294,7 +315,8 @@
       channel: newMsg.channel,
       status: 'sent'
     };
-    sb.from('messages').insert(payloadWithChannel).then(({ error }) => {
+
+    sb.from('messages').insert(fullPayload).then(({ error }) => {
       if (!error) {
         newMsg.delivered = true;
         newMsg.status = 'delivered';
@@ -398,7 +420,7 @@
       if (input) input.value = '';
       renderFallbackMessages();
       renderAll();
-      sendMessageToSupabase(newMsg);
+      sendMessageToCloud(newMsg);
     });
 
     $('skChatFallbackBody')?.addEventListener('click', e => {
@@ -416,8 +438,9 @@
           persistSets();
           renderFallbackMessages();
           renderAll();
-          const sb = window.sbClient;
+          const sb = getSupabase();
           if (sb) sb.from('messages').update({ body: target.body }).eq('id', target.id).then(() => {}, () => {});
+          if (broadcastChannel) broadcastChannel.send({ type: 'broadcast', event: 'chat_edit', payload: target }).catch(() => {});
         }
         return;
       }
@@ -430,8 +453,9 @@
         persistSets();
         renderFallbackMessages();
         renderAll();
-        const sb = window.sbClient;
+        const sb = getSupabase();
         if (sb) sb.from('messages').delete().eq('id', msgId).then(() => {}, () => {});
+        if (broadcastChannel) broadcastChannel.send({ type: 'broadcast', event: 'chat_delete', payload: { id: msgId } }).catch(() => {});
       }
     });
   }
@@ -571,7 +595,7 @@
   function markVisibleIncomingAsRead() {
     if (!isChatOpen()) return;
     let changed = false;
-    const sb = window.sbClient;
+    const sb = getSupabase();
     for (const m of cachedMessages) {
       if (!isIncomingMessage(m)) continue;
       const id = String(m.id ?? '');
@@ -590,7 +614,7 @@
 
   function markIncomingAsDelivered() {
     let changed = false;
-    const sb = window.sbClient;
+    const sb = getSupabase();
     for (const m of cachedMessages) {
       if (!isIncomingMessage(m)) continue;
       const id = String(m.id ?? '');
@@ -706,7 +730,7 @@
   }
 
   async function syncMessagesFromCloud() {
-    const sb = window.sbClient;
+    const sb = getSupabase();
     if (!sb) return;
     for (const table of ['messages', 'chat_messages']) {
       try {
@@ -733,8 +757,28 @@
       markVisibleIncomingAsRead();
       renderAll();
     });
-    const sb = window.sbClient;
+
+    const sb = getSupabase();
     if (sb && typeof sb.channel === 'function') {
+      try {
+        broadcastChannel = sb.channel('sk-chat-live-broadcast');
+        broadcastChannel
+          .on('broadcast', { event: 'chat_msg' }, ({ payload }) => {
+            if (payload && isIncomingMessage(payload)) ingestMessages([payload], true);
+          })
+          .on('broadcast', { event: 'chat_edit' }, ({ payload }) => {
+            if (payload?.id) ingestMessages([payload], false);
+          })
+          .on('broadcast', { event: 'chat_delete' }, ({ payload }) => {
+            if (payload?.id) {
+              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.id));
+              persistSets();
+              renderAll();
+            }
+          })
+          .subscribe();
+      } catch (_) {}
+
       try {
         sb.channel('sk-chat-status-watcher')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
