@@ -27,6 +27,18 @@
 
   const $ = id => document.getElementById(id);
 
+  function generateUuid() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+
   function localDay(date) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
@@ -195,10 +207,18 @@
     }
 
     // Tenta inserir com o registro completo; se alguma coluna opcional não existir na tabela, tenta variações compatíveis
+    const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(record.id || ''))
+      ? String(record.id)
+      : generateUuid();
+    record.id = validId;
+    fullRow.id = validId;
+
     let res = await sb.from('appointments').insert(fullRow).select().maybeSingle();
     if (res.error) {
+      const freshUuid = generateUuid();
+      record.id = freshUuid;
       const coreRow = {
-        id: record.id,
+        id: freshUuid,
         day: record.day,
         time: record.time,
         priority: record.priority,
@@ -207,14 +227,12 @@
         owner_name: record.owner_name || 'Equipe',
         owner_role: record.owner_role
       };
-      if (/invalid input syntax for type uuid/i.test(res.error.message || '')) {
-        delete coreRow.id;
-      }
       const r1 = await sb.from('appointments').insert(coreRow).select().maybeSingle();
       if (!r1.error) {
         res = r1;
       } else {
         const minRow = {
+          id: freshUuid,
           day: record.day,
           time: record.time,
           priority: record.priority,
@@ -523,12 +541,16 @@
   function bindEvents() {
     ensureAgendaModal();
     if ($('agendaStatus') && !$('agendaRefreshBtn')) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.id = 'agendaRefreshBtn';
-      btn.textContent = 'Atualizar';
-      btn.onclick = () => syncAgenda();
-      $('agendaStatus').after(btn);
+      const nextSibling = $('agendaStatus').nextElementSibling;
+      const alreadyHasRefresh = nextSibling && nextSibling.tagName === 'BUTTON' && /atualizar/i.test(nextSibling.textContent || '');
+      if (!alreadyHasRefresh) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'agendaRefreshBtn';
+        btn.textContent = 'Atualizar';
+        btn.onclick = () => syncAgenda();
+        $('agendaStatus').after(btn);
+      }
     }
 
     if ($('agendaOpen')) {
@@ -627,7 +649,7 @@
         const r = currentRole();
         const sec = currentSector();
         const record = {
-          id: existingId || ('appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)),
+          id: existingId || generateUuid(),
           day,
           time,
           priority,
