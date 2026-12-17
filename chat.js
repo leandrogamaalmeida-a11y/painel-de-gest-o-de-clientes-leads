@@ -1,770 +1,406 @@
 (() => {
-  if (document.getElementById('skChatRoot')) return;
+  const MSG_STORE_KEY = 'sk_chat_messages_v1';
+  const READ_STORE_KEY = 'sk_chat_read_ids_v1';
+  const DELIVERED_STORE_KEY = 'sk_chat_delivered_ids_v1';
 
-  const style = document.createElement('style');
-  style.textContent = `
-    #skChatFab {
-      position: fixed;
-      right: 20px;
-      bottom: 72px;
-      z-index: 45;
-      background: #1e293b;
-      color: #fcd34d;
-      border: 1px solid #f59e0b;
-      border-radius: 999px;
-      padding: 10px 16px;
-      font-weight: 700;
-      font-size: 13px;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
-      cursor: pointer;
-    }
-    #skChatFab:hover { background: #0f172a; }
-    #skChatDrawer {
-      position: fixed;
-      right: 20px;
-      bottom: 124px;
-      width: min(390px, calc(100vw - 24px));
-      height: 500px;
-      z-index: 50;
-      background: #ffffff;
-      border: 1px solid #cbd5e1;
-      border-radius: 16px;
-      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
-      display: none;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    #skChatDrawer.open { display: flex; }
-    #skChatHeader {
-      background: #1e293b;
-      color: #ffffff;
-      padding: 10px 14px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-weight: 700;
-      font-size: 13px;
-    }
-    #skChatChannelBar {
-      background: #f1f5f9;
-      padding: 8px 10px;
-      border-bottom: 1px solid #e2e8f0;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .sk-chat-tabs {
-      display: flex;
-      gap: 6px;
-      align-items: center;
-    }
-    .sk-chat-tab {
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #334155;
-      border-radius: 999px;
-      padding: 4px 10px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .sk-chat-tab.active {
-      background: #f59e0b;
-      color: #0f172a;
-      border-color: #d97706;
-    }
-    #skChatUserSelect {
-      flex: 1;
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #0f172a;
-      border-radius: 999px;
-      padding: 4px 10px;
-      font-size: 11px;
-      font-weight: 600;
-      min-width: 0;
-    }
-    #skChatActiveTitle {
-      font-size: 11px;
-      color: #475569;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-    #skChatMessages {
-      flex: 1;
-      padding: 12px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      background: #f8fafc;
-    }
-    .sk-msg {
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 10px;
-      padding: 8px 10px;
-      font-size: 12px;
-      max-width: 88%;
-      align-self: flex-start;
-      word-break: break-word;
-    }
-    .sk-msg.mine {
-      background: #fef3c7;
-      border-color: #fcd34d;
-      align-self: flex-end;
-    }
-    .sk-msg-meta {
-      font-size: 10px;
-      color: #64748b;
-      margin-bottom: 3px;
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .sk-msg-footer {
-      margin-top: 4px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 10px;
-      color: #64748b;
-    }
-    .sk-msg-actions {
-      display: inline-flex;
-      gap: 6px;
-    }
-    .sk-msg-action-btn {
-      background: transparent;
-      border: none;
-      color: #64748b;
-      font-size: 10px;
-      font-weight: 600;
-      cursor: pointer;
-      padding: 0 2px;
-      text-decoration: underline;
-    }
-    .sk-msg-action-btn:hover {
-      color: #0f172a;
-    }
-    .sk-msg-action-btn.delete:hover {
-      color: #dc2626;
-    }
-    .sk-butterfly-status {
-      display: inline-flex;
-      align-items: center;
-      gap: 1px;
-      letter-spacing: -2px;
-      font-size: 11px;
-      line-height: 1;
-      user-select: none;
-    }
-    .sk-butterfly-status.sent {
-      opacity: 0.55;
-      filter: grayscale(70%);
-    }
-    .sk-butterfly-status.delivered {
-      opacity: 0.85;
-      filter: grayscale(20%);
-    }
-    .sk-butterfly-status.read {
-      opacity: 1;
-      filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.85));
-    }
-    #skEmojiPicker {
-      display: none;
-      flex-wrap: wrap;
-      gap: 4px;
-      padding: 8px 10px;
-      background: #ffffff;
-      border-top: 1px solid #e2e8f0;
-      max-height: 110px;
-      overflow-y: auto;
-    }
-    #skEmojiPicker.open { display: flex; }
-    .sk-emoji-btn {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      border-radius: 8px;
-      width: 30px;
-      height: 30px;
-      font-size: 16px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-    }
-    .sk-emoji-btn:hover {
-      background: #fef3c7;
-      border-color: #f59e0b;
-    }
-    #skChatForm {
-      display: flex;
-      gap: 6px;
-      padding: 8px 10px;
-      border-top: 1px solid #e2e8f0;
-      background: #ffffff;
-      align-items: center;
-    }
-    #skEmojiToggle {
-      background: #f1f5f9;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      width: 34px;
-      height: 34px;
-      font-size: 16px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-    #skEmojiToggle:hover { background: #fef3c7; }
-    #skChatInput {
-      flex: 1;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-size: 12px;
-      min-width: 0;
-    }
-    #skChatSend {
-      background: #f59e0b;
-      color: #0f172a;
-      font-weight: 700;
-      border: none;
-      border-radius: 8px;
-      padding: 0 12px;
-      height: 34px;
-      font-size: 12px;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-  `;
-  document.head.appendChild(style);
+  const BUTTERFLY_SVG = `<svg class="sk-butterfly" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 10.6C10.5 7.4 6.8 5.2 4.1 6.3c-2.1.8-2.6 3.5-1.1 5.3.9 1.1 2.3 1.4 3.6 1.2-1.8.8-2.9 2.6-2.3 4.5.6 1.8 2.6 2.5 4.4 1.6 1.6-.8 2.8-2.8 3.2-5.4.4 2.6 1.6 4.6 3.2 5.4 1.8.9 3.8.2 4.4-1.6.6-1.9-.5-3.7-2.3-4.5 1.3.2 2.7-.1 3.6-1.2 1.5-1.8 1-4.5-1.1-5.3-2.7-1.1-6.4 1.1-7.9 4.3z"/></svg>`;
 
-  const EMOJIS = [
-    '😀','😂','😊','😍','😉','😎','🤔','😢',
-    '👍','👎','👏','🙏','🤝','💪','🎉','🔥',
-    '❤️','💛','✅','⚠️','📌','📅','📐','🛋️',
-    '🏠','✨','🚀','💼','📞','💬','⏰','💯'
-  ];
+  const NEW_MSG_CHAT_SVG = `<svg class="sk-chat-ref-icon" viewBox="0 0 64 64" width="20" height="20" aria-hidden="true"><rect x="14" y="14" width="30" height="24" rx="6" fill="#f59e0b" opacity="0.55"/><path d="M10 16a8 8 0 0 1 8-8h20a8 8 0 0 1 8 8v14a8 8 0 0 1-8 8H22l-8 7v-7h-4a8 8 0 0 1-8-8V16z" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/><path d="M26 28h18a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8h-3v6l-7-6H26a8 8 0 0 1-8-8V36a8 8 0 0 1 8-8z" fill="#f59e0b" fill-opacity="0.35" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/></svg>`;
 
-  const wrapper = document.createElement('div');
-  wrapper.id = 'skChatRoot';
-  wrapper.className = 'no-print';
-  wrapper.hidden = true;
-  wrapper.innerHTML = `
-    <button type="button" id="skChatFab" title="Abrir chat interno">
-      <i class="fa-regular fa-comments"></i> Chat Equipe
-    </button>
-    <section id="skChatDrawer" aria-label="Chat interno da equipe">
-      <div id="skChatHeader">
-        <span><i class="fa-regular fa-comments mr-1 text-amber-400"></i> Chat Interno · Styllo Kaza</span>
-        <button type="button" id="skChatClose" aria-label="Fechar chat" style="color:#cbd5e1;font-size:16px;cursor:pointer;">✕</button>
-      </div>
-      <div id="skChatChannelBar">
-        <div class="sk-chat-tabs">
-          <button type="button" id="skChatGeneralBtn" class="sk-chat-tab active">🌐 Chat Geral</button>
-          <select id="skChatUserSelect" aria-label="Conversar com usuário">
-            <option value="">💬 Conversar com usuário...</option>
-          </select>
-        </div>
-        <div id="skChatActiveTitle">
-          <span id="skChatChannelName">Canal: Chat Geral (toda a equipe)</span>
-          <button type="button" id="skChatRefreshUsers" title="Atualizar lista de usuários" style="font-size:11px;color:#0f172a;cursor:pointer;">↻</button>
-        </div>
-      </div>
-      <div id="skChatMessages"></div>
-      <div id="skEmojiPicker" aria-label="Seletor de emojis"></div>
-      <form id="skChatForm">
-        <button type="button" id="skEmojiToggle" title="Inserir emoji">😊</button>
-        <input id="skChatInput" type="text" maxlength="1000" placeholder="Escreva uma mensagem..." required autocomplete="off" />
-        <button id="skChatSend" type="submit">Enviar</button>
-      </form>
-    </section>
-  `;
-  document.body.appendChild(wrapper);
+  let cachedMessages = [];
+  let readIds = new Set();
+  let deliveredIds = new Set();
+  let originalTriggerHtml = '';
 
-  const fab = document.getElementById('skChatFab');
-  const drawer = document.getElementById('skChatDrawer');
-  const closeBtn = document.getElementById('skChatClose');
-  const generalBtn = document.getElementById('skChatGeneralBtn');
-  const userSelect = document.getElementById('skChatUserSelect');
-  const refreshUsersBtn = document.getElementById('skChatRefreshUsers');
-  const channelNameEl = document.getElementById('skChatChannelName');
-  const listEl = document.getElementById('skChatMessages');
-  const emojiPicker = document.getElementById('skEmojiPicker');
-  const emojiToggle = document.getElementById('skEmojiToggle');
-  const formEl = document.getElementById('skChatForm');
-  const inputEl = document.getElementById('skChatInput');
+  const $ = id => document.getElementById(id);
 
-  let channel = null;
-  let pollTimer = null;
-  let usersList = [];
-  let selectedPeerId = ''; // '' = Chat Geral, '<user_id>' = Conversa privada com o usuário
-  let supportsRecipientColumn = true;
-
-  const ROLE_LABELS = {
-    admin: 'Adm. Vendas',
-    admin_pos_vendas: 'Adm. Pós-vendas',
-    vendedor: 'Vendedor',
-    projetista: 'Projetista',
-    pos_vendas: 'Pós-vendas'
-  };
-
-  for (const emo of EMOJIS) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'sk-emoji-btn';
-    b.textContent = emo;
-    b.onclick = () => {
-      const start = inputEl.selectionStart ?? inputEl.value.length;
-      const end = inputEl.selectionEnd ?? inputEl.value.length;
-      inputEl.value = inputEl.value.slice(0, start) + emo + inputEl.value.slice(end);
-      inputEl.focus();
-      const pos = start + emo.length;
-      inputEl.setSelectionRange(pos, pos);
-    };
-    emojiPicker.appendChild(b);
+  function currentUserId() {
+    const u = (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
+    return String(u?.id || u?.user_id || u?.email || u?.name || '').trim();
   }
 
-  emojiToggle.onclick = () => {
-    emojiPicker.classList.toggle('open');
-  };
-
-  function getMyId() {
-    return window.currentAccount?.id || (typeof sbUser !== 'undefined' && sbUser?.id) || '';
+  function currentUserName() {
+    const u = (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
+    return String(u?.name || u?.email || '').trim();
   }
 
-  function getMyName() {
-    return window.currentAccount?.name || (typeof sbUser !== 'undefined' && sbUser?.email) || 'Usuário';
-  }
-
-  function formatTime(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  }
-
-  function updateChannelUI() {
-    if (!selectedPeerId) {
-      generalBtn.classList.add('active');
-      userSelect.value = '';
-      channelNameEl.textContent = 'Canal: Chat Geral (toda a equipe)';
-      inputEl.placeholder = 'Mensagem para toda a equipe...';
-    } else {
-      generalBtn.classList.remove('active');
-      const peer = usersList.find(u => u.id === selectedPeerId);
-      const peerName = peer ? peer.name : 'Usuário';
-      channelNameEl.textContent = `Conversa privada com: ${peerName}`;
-      inputEl.placeholder = `Mensagem privada para ${peerName}...`;
+  function loadJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed ?? fallback;
+    } catch (_) {
+      return fallback;
     }
   }
 
-  async function loadChatUsers() {
-    if (!window.sbClient || !window.role) return;
-    const myId = getMyId();
-    let rows = [];
-    const { data, error } = await window.sbClient.from('profiles').select('*');
-    if (!error && Array.isArray(data)) {
-      rows = rows.concat(data);
-    }
-    const { data: appData, error: appErr } = await window.sbClient.from('app_users').select('*');
-    if (!appErr && Array.isArray(appData)) {
-      rows = rows.concat(appData);
-    }
-    const seen = new Set();
-    usersList = rows
-      .filter(u => {
-        if (!u || !u.id || u.id === myId) return false;
-        if (u.active === false || u.ativo === false) return false;
-        if (seen.has(String(u.id))) return false;
-        seen.add(String(u.id));
-        return true;
-      })
-      .map(u => ({
-        id: String(u.id),
-        name: String(u.name ?? u.nome ?? u.full_name ?? u.email?.split('@')[0] ?? 'Usuário').trim(),
-        role: String(u.role ?? u['função'] ?? u.funcao ?? u.cargo ?? '').trim().toLowerCase()
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-
-    const prev = selectedPeerId;
-    userSelect.replaceChildren();
-    const defaultOpt = document.createElement('option');
-    defaultOpt.value = '';
-    defaultOpt.textContent = usersList.length
-      ? `💬 Conversar com usuário (${usersList.length})...`
-      : '💬 Nenhum outro usuário cadastrado';
-    userSelect.appendChild(defaultOpt);
-
-    for (const u of usersList) {
-      const opt = document.createElement('option');
-      opt.value = u.id;
-      const rLabel = ROLE_LABELS[u.role] ? ` · ${ROLE_LABELS[u.role]}` : '';
-      opt.textContent = `${u.name}${rLabel}`;
-      userSelect.appendChild(opt);
-    }
-
-    if (prev && usersList.some(u => u.id === prev)) {
-      userSelect.value = prev;
-    } else if (prev) {
-      selectedPeerId = '';
-    }
-    updateChannelUI();
+  function saveJson(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
   }
 
-  const READ_RECEIPTS_KEY = 'sk_chat_read_receipts_v1';
-  const EDITED_MSGS_KEY = 'sk_chat_edited_msgs_v1';
-  const DELETED_MSGS_KEY = 'sk_chat_deleted_msgs_v1';
-
-  function loadJsonMap(key) {
-    try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (_) { return {}; }
+  function initSets() {
+    const rList = loadJson(READ_STORE_KEY, []);
+    const dList = loadJson(DELIVERED_STORE_KEY, []);
+    readIds = new Set(Array.isArray(rList) ? rList.map(String) : []);
+    deliveredIds = new Set(Array.isArray(dList) ? dList.map(String) : []);
+    const mList = loadJson(MSG_STORE_KEY, []);
+    if (Array.isArray(mList) && mList.length) {
+      cachedMessages = mList;
+    }
   }
 
-  function saveJsonMap(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+  function persistSets() {
+    saveJson(READ_STORE_KEY, [...readIds]);
+    saveJson(DELIVERED_STORE_KEY, [...deliveredIds]);
+    saveJson(MSG_STORE_KEY, cachedMessages);
   }
 
-  function markVisibleMessagesRead(visibleRows) {
-    const myId = getMyId();
-    if (!myId) return false;
-    const receipts = loadJsonMap(READ_RECEIPTS_KEY);
+  function isChatOpen() {
+    const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"].open, [class*="chat-panel"].open, .chat-open');
+    if (dlg && (dlg.open || dlg.offsetParent !== null)) return true;
+    const bodyOpen = document.body.classList.contains('chat-open') || document.body.dataset.chatOpen === 'true';
+    return Boolean(bodyOpen);
+  }
+
+  function getMessageStatus(msg) {
+    const id = String(msg?.id ?? '');
+    if (!id) return 'sent';
+    if (msg?.read === true || msg?.lido === true || msg?.status === 'read' || readIds.has(id)) {
+      return 'read';
+    }
+    if (msg?.delivered === true || msg?.entregue === true || msg?.status === 'delivered' || deliveredIds.has(id)) {
+      return 'delivered';
+    }
+    return 'sent';
+  }
+
+  function butterflyCountForStatus(status) {
+    if (status === 'read') return 3;
+    if (status === 'delivered') return 2;
+    return 1;
+  }
+
+  function renderButterfliesHtml(status) {
+    const count = butterflyCountForStatus(status);
+    const cls = status === 'read' ? 'is-read' : (status === 'delivered' ? 'is-delivered' : 'is-sent');
+    const title = status === 'read' ? 'Lido (3)' : (status === 'delivered' ? 'Entregue (2)' : 'Enviado (1)');
+    return `<span class="sk-butterfly-group ${cls}" title="${title}" aria-label="${title}">${BUTTERFLY_SVG.repeat(count)}</span>`;
+  }
+
+  function injectStyles() {
+    if ($('skChatButterfliesStyle')) return;
+    const style = document.createElement('style');
+    style.id = 'skChatButterfliesStyle';
+    style.textContent = `
+      .sk-butterfly-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        margin-left: 6px;
+        vertical-align: middle;
+      }
+      .sk-butterfly {
+        width: 13px;
+        height: 13px;
+        flex: 0 0 auto;
+      }
+      .sk-butterfly-group.is-sent .sk-butterfly {
+        color: #94a3b8;
+      }
+      .sk-butterfly-group.is-delivered .sk-butterfly {
+        color: #cbd5e1;
+      }
+      .sk-butterfly-group.is-read .sk-butterfly {
+        color: #f59e0b;
+      }
+      .sk-chat-badge-wrapper {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .sk-chat-unread-badge {
+        position: absolute;
+        top: -7px;
+        right: -8px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: #ef4444;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        line-height: 18px;
+        text-align: center;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+        pointer-events: none;
+        z-index: 5;
+      }
+      .sk-chat-ref-icon {
+        width: 20px;
+        height: 20px;
+        flex: 0 0 auto;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function findChatTrigger() {
+    return (
+      $('chatOpen') ||
+      $('openChat') ||
+      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [aria-label*="chat" i], [id*="chatOpen" i], .chat-trigger, .chat-btn') ||
+      null
+    );
+  }
+
+  function isIncomingMessage(msg) {
+    const meId = currentUserId();
+    const meName = currentUserName().toLowerCase();
+    const senderId = String(msg?.sender_id ?? msg?.from_id ?? msg?.user_id ?? msg?.owner_id ?? '').trim();
+    const senderName = String(msg?.sender_name ?? msg?.from_name ?? msg?.user_name ?? msg?.author ?? '').trim().toLowerCase();
+    if (msg?.isSelf === true || msg?.fromSelf === true) return false;
+    if (meId && senderId && meId === senderId) return false;
+    if (meName && senderName && meName === senderName) return false;
+    return true;
+  }
+
+  function countUnreadIncoming() {
+    return cachedMessages.filter(m => {
+      if (!isIncomingMessage(m)) return false;
+      return getMessageStatus(m) !== 'read';
+    }).length;
+  }
+
+  async function markVisibleIncomingAsRead() {
+    if (!isChatOpen()) return;
     let changed = false;
-    for (const m of visibleRows) {
-      if (!m.id) continue;
-      if (m.sender_id && m.sender_id !== myId) {
-        const readers = Array.isArray(receipts[m.id]) ? receipts[m.id] : [];
-        if (!readers.includes(myId)) {
-          receipts[m.id] = [...readers, myId];
-          changed = true;
+    const sb = window.sbClient;
+
+    for (const m of cachedMessages) {
+      if (!isIncomingMessage(m)) continue;
+      const id = String(m.id ?? '');
+      if (!id) continue;
+      if (!deliveredIds.has(id)) {
+        deliveredIds.add(id);
+        m.delivered = true;
+        changed = true;
+      }
+      if (!readIds.has(id)) {
+        readIds.add(id);
+        m.read = true;
+        m.status = 'read';
+        changed = true;
+        if (sb) {
+          sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.id).then(() => {}, () => {});
         }
       }
     }
-    if (changed) saveJsonMap(READ_RECEIPTS_KEY, receipts);
-    return changed;
+
+    if (changed) {
+      persistSets();
+      renderMessageButterflies();
+      renderChatNotificationBadge();
+    }
   }
 
-  function getButterflyStatus(msg, isMine) {
-    if (!isMine) return null;
-    const myId = getMyId();
-    const receipts = loadJsonMap(READ_RECEIPTS_KEY);
-    const readers = Array.isArray(receipts[msg.id]) ? receipts[msg.id].filter(id => id !== myId) : [];
-
-    if (msg.recipient_id) {
-      const peerRead = readers.includes(msg.recipient_id);
-      if (peerRead) {
-        return { cls: 'read', icons: '🦋🦋', label: 'Lida' };
+  function markIncomingAsDelivered() {
+    let changed = false;
+    const sb = window.sbClient;
+    for (const m of cachedMessages) {
+      if (!isIncomingMessage(m)) continue;
+      const id = String(m.id ?? '');
+      if (!id) continue;
+      if (!deliveredIds.has(id)) {
+        deliveredIds.add(id);
+        m.delivered = true;
+        if (getMessageStatus(m) === 'sent') m.status = 'delivered';
+        changed = true;
+        if (sb) {
+          sb.from('messages').update({ delivered: true }).eq('id', m.id).then(() => {}, () => {});
+        }
       }
-      if (drawer.classList.contains('open')) {
-        return { cls: 'delivered', icons: '🦋🦋', label: 'Recebida' };
+    }
+    if (changed) {
+      persistSets();
+      renderMessageButterflies();
+    }
+  }
+
+  function renderMessageButterflies() {
+    const byId = new Map(cachedMessages.map(m => [String(m.id ?? ''), m]));
+    const msgEls = document.querySelectorAll('[data-message-id], [data-msg-id], .chat-message, .message-item, .message');
+
+    msgEls.forEach(el => {
+      const id = el.getAttribute('data-message-id') || el.getAttribute('data-msg-id') || '';
+      const msg = id ? byId.get(String(id)) : null;
+      const isOutgoing =
+        el.classList.contains('outgoing') ||
+        el.classList.contains('sent') ||
+        el.classList.contains('self') ||
+        el.dataset.outgoing === 'true' ||
+        (msg && !isIncomingMessage(msg));
+
+      if (!isOutgoing) return;
+
+      const status = msg ? getMessageStatus(msg) : (el.dataset.status || 'sent');
+      let holder = el.querySelector('.sk-butterfly-group');
+      if (!holder) {
+        const target = el.querySelector('.message-meta, .msg-meta, .message-status, .msg-status, .timestamp, time') || el;
+        const wrap = document.createElement('span');
+        wrap.innerHTML = renderButterfliesHtml(status);
+        holder = wrap.firstElementChild;
+        target.appendChild(holder);
+      } else {
+        holder.outerHTML = renderButterfliesHtml(status);
       }
-      return { cls: 'sent', icons: '🦋', label: 'Enviada' };
-    }
-
-    if (readers.length > 0) {
-      return { cls: 'read', icons: '🦋🦋', label: `Lida por ${readers.length}` };
-    }
-    if (drawer.classList.contains('open')) {
-      return { cls: 'delivered', icons: '🦋🦋', label: 'Recebida' };
-    }
-    return { cls: 'sent', icons: '🦋', label: 'Enviada' };
+    });
   }
 
-  function decodeMessage(row) {
-    const rawBody = String(row.body || '');
-    let senderId = row.sender_id || '';
-    let recipientId = row.recipient_id || null;
-    let cleanBody = rawBody;
+  function renderChatNotificationBadge() {
+    const btn = findChatTrigger();
+    if (!btn) return;
 
-    // Fallback compatibility when recipient_id column is not yet created in Supabase:
-    // encodes direct messages as [[DM:<sender_id>:<recipient_id>]] <text>
-    const dmMatch = cleanBody.match(/^\[\[DM:([^:\]]+):([^\]]+)\]\]\s*(.*)$/s);
-    if (dmMatch) {
-      senderId = senderId || dmMatch[1];
-      recipientId = dmMatch[2];
-      cleanBody = dmMatch[3];
+    if (!originalTriggerHtml) {
+      originalTriggerHtml = btn.innerHTML;
     }
 
-    const editedMap = loadJsonMap(EDITED_MSGS_KEY);
-    const deletedMap = loadJsonMap(DELETED_MSGS_KEY);
-    const isDeleted = Boolean(row.id && deletedMap[row.id]);
-    const isEdited = Boolean(row.id && editedMap[row.id] && !isDeleted);
+    const unread = countUnreadIncoming();
 
-    if (isDeleted) {
-      cleanBody = 'Mensagem apagada';
-    } else if (isEdited) {
-      cleanBody = editedMap[row.id];
+    if (unread > 0) {
+      const textMatch = btn.textContent ? btn.textContent.replace(/\d+/g, '').trim() : '';
+      const labelText = textMatch || 'Chat';
+      btn.innerHTML = `${NEW_MSG_CHAT_SVG}<span>${labelText}</span>`;
+    } else if (originalTriggerHtml) {
+      btn.innerHTML = originalTriggerHtml;
     }
 
-    return {
-      ...row,
-      sender_id: senderId,
-      recipient_id: recipientId,
-      cleanBody,
-      isDeleted,
-      isEdited
-    };
-  }
-
-  async function editOwnMessage(msg) {
-    if (!msg || !msg.id || msg.isDeleted) return;
-    const updatedText = window.prompt('Editar mensagem:', msg.cleanBody || '');
-    if (updatedText === null) return;
-    const trimmed = updatedText.trim();
-    if (!trimmed) return;
-
-    const editedMap = loadJsonMap(EDITED_MSGS_KEY);
-    editedMap[msg.id] = trimmed;
-    saveJsonMap(EDITED_MSGS_KEY, editedMap);
-
-    if (window.sbClient) {
-      try {
-        const bodyToStore = msg.recipient_id && !supportsRecipientColumn
-          ? `[[DM:${msg.sender_id || getMyId()}:${msg.recipient_id}]] ${trimmed}`
-          : trimmed;
-        await window.sbClient.from('messages').update({ body: bodyToStore }).eq('id', msg.id);
-      } catch (_) {}
-    }
-    await loadMessages();
-  }
-
-  async function deleteOwnMessage(msg) {
-    if (!msg || !msg.id) return;
-    if (!window.confirm('Excluir esta mensagem?')) return;
-
-    const deletedMap = loadJsonMap(DELETED_MSGS_KEY);
-    deletedMap[msg.id] = true;
-    saveJsonMap(DELETED_MSGS_KEY, deletedMap);
-
-    if (window.sbClient) {
-      try {
-        await window.sbClient.from('messages').delete().eq('id', msg.id);
-      } catch (_) {}
-    }
-    await loadMessages();
-  }
-
-  function renderMessages(rawRows) {
-    listEl.replaceChildren();
-    const myId = getMyId();
-    const decoded = (rawRows || []).map(decodeMessage);
-
-    const visible = decoded.filter(m => {
-      if (!selectedPeerId) {
-        return !m.recipient_id;
+    let badge = btn.querySelector('.sk-chat-unread-badge');
+    if (unread > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'sk-chat-unread-badge';
+        btn.appendChild(badge);
       }
-      return (
-        (m.sender_id === myId && m.recipient_id === selectedPeerId) ||
-        (m.sender_id === selectedPeerId && m.recipient_id === myId)
-      );
+      badge.textContent = unread > 99 ? '99+' : String(unread);
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  function ingestMessages(list) {
+    if (!Array.isArray(list)) return;
+    const map = new Map(cachedMessages.map(m => [String(m.id ?? ''), m]));
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id ?? raw.message_id ?? '');
+      if (!id) continue;
+      const prev = map.get(id) || {};
+      const merged = { ...prev, ...raw, id };
+      if (merged.read === true || merged.lido === true || merged.status === 'read') {
+        readIds.add(id);
+        deliveredIds.add(id);
+      } else if (merged.delivered === true || merged.entregue === true || merged.status === 'delivered') {
+        deliveredIds.add(id);
+      }
+      map.set(id, merged);
+    }
+    cachedMessages = [...map.values()];
+    markIncomingAsDelivered();
+    if (isChatOpen()) {
+      markVisibleIncomingAsRead();
+    } else {
+      persistSets();
+    }
+    renderMessageButterflies();
+    renderChatNotificationBadge();
+  }
+
+  async function syncMessagesFromCloud() {
+    const sb = window.sbClient;
+    if (!sb) return;
+    try {
+      const { data, error } = await sb.from('messages').select('*').order('created_at', { ascending: true });
+      if (!error && Array.isArray(data)) {
+        ingestMessages(data);
+      }
+    } catch (_) {}
+  }
+
+  function hookChatEvents() {
+    window.addEventListener('chat-messages-updated', e => {
+      if (Array.isArray(e.detail)) ingestMessages(e.detail);
+      else if (Array.isArray(e.detail?.messages)) ingestMessages(e.detail.messages);
+      renderMessageButterflies();
+      renderChatNotificationBadge();
     });
 
-    if (drawer.classList.contains('open')) {
-      markVisibleMessagesRead(visible);
-    }
+    window.addEventListener('chat-message-received', e => {
+      if (e.detail) ingestMessages([e.detail]);
+      renderMessageButterflies();
+      renderChatNotificationBadge();
+    });
 
-    if (!visible.length) {
-      const empty = document.createElement('p');
-      empty.style.cssText = 'color:#64748b;font-size:12px;text-align:center;margin-top:24px;padding:0 12px;';
-      empty.textContent = selectedPeerId
-        ? 'Nenhuma mensagem nesta conversa privada ainda. Envie um oi!'
-        : 'Nenhuma mensagem no Chat Geral ainda. Inicie a conversa com a equipe.';
-      listEl.appendChild(empty);
-      return;
-    }
+    window.addEventListener('chat-opened', () => {
+      markVisibleIncomingAsRead();
+      renderMessageButterflies();
+      renderChatNotificationBadge();
+    });
 
-    for (const m of visible) {
-      const isMine = Boolean(m.sender_id && m.sender_id === myId);
-      const card = document.createElement('div');
-      card.className = 'sk-msg' + (isMine ? ' mine' : '');
-
-      const meta = document.createElement('div');
-      meta.className = 'sk-msg-meta';
-      const author = document.createElement('strong');
-      author.textContent = isMine ? 'Você' : (m.sender_name || 'Equipe');
-      const time = document.createElement('span');
-      time.textContent = formatTime(m.created_at) + (m.isEdited ? ' · editada' : '');
-      meta.append(author, time);
-
-      const text = document.createElement('div');
-      text.style.whiteSpace = 'pre-wrap';
-      if (m.isDeleted) {
-        text.style.fontStyle = 'italic';
-        text.style.color = '#64748b';
+    document.addEventListener('click', e => {
+      const trigger = findChatTrigger();
+      if (trigger && (e.target === trigger || trigger.contains(e.target))) {
+        setTimeout(() => {
+          markVisibleIncomingAsRead();
+          renderMessageButterflies();
+          renderChatNotificationBadge();
+        }, 60);
       }
-      text.textContent = m.cleanBody;
-      card.append(meta, text);
+    });
 
-      if (isMine && !m.isDeleted) {
-        const footer = document.createElement('div');
-        footer.className = 'sk-msg-footer';
-
-        const actions = document.createElement('div');
-        actions.className = 'sk-msg-actions';
-
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'sk-msg-action-btn';
-        editBtn.textContent = 'Editar';
-        editBtn.onclick = () => editOwnMessage(m);
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'sk-msg-action-btn delete';
-        delBtn.textContent = 'Excluir';
-        delBtn.onclick = () => deleteOwnMessage(m);
-
-        actions.append(editBtn, delBtn);
-
-        const st = getButterflyStatus(m, true);
-        const statusSpan = document.createElement('span');
-        statusSpan.className = `sk-butterfly-status ${st.cls}`;
-        statusSpan.title = st.label;
-        statusSpan.setAttribute('aria-label', st.label);
-        statusSpan.textContent = st.icons;
-
-        footer.append(actions, statusSpan);
-        card.appendChild(footer);
-      }
-
-      listEl.appendChild(card);
-    }
-    listEl.scrollTop = listEl.scrollHeight;
-  }
-
-  async function loadMessages() {
-    if (!window.sbClient || !window.role) return;
-    const { data, error } = await window.sbClient
-      .from('messages')
-      .select('*')
-      .order('created_at', { ascending: true })
-      .limit(200);
-    if (!error) renderMessages(data || []);
-  }
-
-  function startRealtime() {
-    if (!window.sbClient || channel) return;
-    if (typeof window.sbClient.channel === 'function') {
-      channel = window.sbClient
-        .channel('sk-messages-channel')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-          if (drawer.classList.contains('open')) loadMessages();
-        })
-        .subscribe();
+    const sb = window.sbClient;
+    if (sb && typeof sb.channel === 'function') {
+      try {
+        sb.channel('sk-chat-status-watcher')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
+            if (payload?.new) {
+              ingestMessages([payload.new]);
+            } else {
+              syncMessagesFromCloud();
+            }
+          })
+          .subscribe();
+      } catch (_) {}
     }
   }
 
-  generalBtn.onclick = async () => {
-    selectedPeerId = '';
-    updateChannelUI();
-    await loadMessages();
-  };
+  document.addEventListener('DOMContentLoaded', () => {
+    initSets();
+    injectStyles();
+    hookChatEvents();
+    renderMessageButterflies();
+    renderChatNotificationBadge();
+    syncMessagesFromCloud();
 
-  userSelect.onchange = async () => {
-    selectedPeerId = userSelect.value || '';
-    updateChannelUI();
-    await loadMessages();
-    inputEl.focus();
-  };
+    const observer = new MutationObserver(() => {
+      if (isChatOpen()) markVisibleIncomingAsRead();
+      renderMessageButterflies();
+      renderChatNotificationBadge();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
 
-  refreshUsersBtn.onclick = async () => {
-    await loadChatUsers();
-    await loadMessages();
-  };
-
-  fab.onclick = async () => {
-    drawer.classList.toggle('open');
-    if (drawer.classList.contains('open')) {
-      await loadChatUsers();
-      await loadMessages();
-      startRealtime();
-      if (!pollTimer) pollTimer = setInterval(() => { if (drawer.classList.contains('open')) loadMessages(); }, 6000);
-      inputEl.focus();
-    } else {
-      emojiPicker.classList.remove('open');
+  window.skChatStatus = {
+    ingest: ingestMessages,
+    sync: syncMessagesFromCloud,
+    markRead: markVisibleIncomingAsRead,
+    refresh: () => {
+      renderMessageButterflies();
+      renderChatNotificationBadge();
     }
   };
-
-  closeBtn.onclick = () => {
-    drawer.classList.remove('open');
-    emojiPicker.classList.remove('open');
-  };
-
-  formEl.onsubmit = async (e) => {
-    e.preventDefault();
-    const text = inputEl.value.trim();
-    if (!text || !window.sbClient || !window.role) return;
-    inputEl.disabled = true;
-    const myId = getMyId();
-    const myName = getMyName();
-
-    try {
-      if (!selectedPeerId) {
-        const { error } = await window.sbClient.from('messages').insert({
-          sender_id: myId || null,
-          sender_name: myName,
-          body: text
-        });
-        if (error) throw error;
-      } else if (supportsRecipientColumn) {
-        const { error } = await window.sbClient.from('messages').insert({
-          sender_id: myId || null,
-          sender_name: myName,
-          recipient_id: selectedPeerId,
-          body: text
-        });
-        if (error) {
-          // If recipient_id column doesn't exist in Supabase table yet, fallback seamlessly
-          supportsRecipientColumn = false;
-          const fallback = await window.sbClient.from('messages').insert({
-            sender_id: myId || null,
-            sender_name: myName,
-            body: `[[DM:${myId}:${selectedPeerId}]] ${text}`
-          });
-          if (fallback.error) throw fallback.error;
-        }
-      } else {
-        const { error } = await window.sbClient.from('messages').insert({
-          sender_id: myId || null,
-          sender_name: myName,
-          body: `[[DM:${myId}:${selectedPeerId}]] ${text}`
-        });
-        if (error) throw error;
-      }
-
-      inputEl.value = '';
-      emojiPicker.classList.remove('open');
-      await loadMessages();
-    } catch (err) {
-      console.error('Erro ao enviar mensagem:', err);
-    } finally {
-      inputEl.disabled = false;
-      inputEl.focus();
-    }
-  };
-
-  function syncChatVisibility() {
-    const logged = Boolean(window.role);
-    wrapper.hidden = !logged;
-    if (!logged) {
-      drawer.classList.remove('open');
-      emojiPicker.classList.remove('open');
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    } else {
-      loadChatUsers().catch(() => {});
-    }
-  }
-
-  window.addEventListener('account-role-change', syncChatVisibility);
-  window.addEventListener('chat-role-change', syncChatVisibility);
 })();
