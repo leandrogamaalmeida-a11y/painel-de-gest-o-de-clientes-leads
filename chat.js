@@ -5,7 +5,7 @@
 
   const BUTTERFLY_SVG = `<svg class="sk-butterfly" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 10.6C10.5 7.4 6.8 5.2 4.1 6.3c-2.1.8-2.6 3.5-1.1 5.3.9 1.1 2.3 1.4 3.6 1.2-1.8.8-2.9 2.6-2.3 4.5.6 1.8 2.6 2.5 4.4 1.6 1.6-.8 2.8-2.8 3.2-5.4.4 2.6 1.6 4.6 3.2 5.4 1.8.9 3.8.2 4.4-1.6.6-1.9-.5-3.7-2.3-4.5 1.3.2 2.7-.1 3.6-1.2 1.5-1.8 1-4.5-1.1-5.3-2.7-1.1-6.4 1.1-7.9 4.3z"/></svg>`;
 
-  const NEW_MSG_CHAT_SVG = `<svg class="sk-chat-ref-icon" viewBox="0 0 64 64" width="20" height="20" aria-hidden="true"><rect x="14" y="14" width="30" height="24" rx="6" fill="#f59e0b" opacity="0.55"/><path d="M10 16a8 8 0 0 1 8-8h20a8 8 0 0 1 8 8v14a8 8 0 0 1-8 8H22l-8 7v-7h-4a8 8 0 0 1-8-8V16z" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/><path d="M26 28h18a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8h-3v6l-7-6H26a8 8 0 0 1-8-8V36a8 8 0 0 1 8-8z" fill="#f59e0b" fill-opacity="0.35" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/></svg>`;
+  const CHAT_BUBBLE_SVG = `<svg class="sk-chat-ref-icon" viewBox="0 0 64 64" width="22" height="22" aria-hidden="true"><rect x="14" y="14" width="30" height="24" rx="6" fill="#f59e0b" opacity="0.55"/><path d="M10 16a8 8 0 0 1 8-8h20a8 8 0 0 1 8 8v14a8 8 0 0 1-8 8H22l-8 7v-7h-4a8 8 0 0 1-8-8V16z" fill="none" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/><path d="M26 28h18a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8h-3v6l-7-6H26a8 8 0 0 1-8-8V36a8 8 0 0 1 8-8z" fill="#f59e0b" fill-opacity="0.35" stroke="#0f172a" stroke-width="5.5" stroke-linejoin="round"/></svg>`;
 
   let cachedMessages = [];
   let readIds = new Set();
@@ -136,8 +136,8 @@
         z-index: 5;
       }
       .sk-chat-ref-icon {
-        width: 20px;
-        height: 20px;
+        width: 22px;
+        height: 22px;
         flex: 0 0 auto;
         vertical-align: middle;
       }
@@ -146,17 +146,70 @@
         align-items: center;
         justify-content: center;
       }
+      #skChatBubbleTrigger {
+        position: fixed;
+        right: 20px;
+        bottom: 20px;
+        z-index: 70;
+        background: #f59e0b;
+        color: #0f172a;
+        border: none;
+        border-radius: 999px;
+        padding: 10px 16px;
+        font-weight: 700;
+        font-size: 14px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+      }
     `;
     document.head.appendChild(style);
   }
 
-  function findChatTrigger() {
-    return (
+  function findExistingChatTrigger() {
+    const direct =
       $('chatOpen') ||
       $('openChat') ||
-      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [id*="chatOpen" i], .chat-trigger, .chat-btn') ||
-      null
-    );
+      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [data-open*="chat" i], [id*="chatOpen" i], [id*="openChat" i], .chat-trigger, .chat-btn, .chat-bubble, .chat-fab');
+    if (direct) return direct;
+
+    const candidates = document.querySelectorAll('button, [role="button"], a');
+    for (const el of candidates) {
+      if (el.id === 'agendaOpen' || el.closest('#agendaDialog')) continue;
+      const label = `${el.textContent || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`.toLowerCase();
+      if (label.includes('chat')) return el;
+    }
+    return null;
+  }
+
+  function ensureChatTrigger() {
+    const existing = findExistingChatTrigger();
+    if (existing) {
+      if (existing.style.display === 'none') existing.style.display = '';
+      return existing;
+    }
+    let created = $('skChatBubbleTrigger');
+    if (!created && document.body) {
+      created = document.createElement('button');
+      created.type = 'button';
+      created.id = 'skChatBubbleTrigger';
+      created.setAttribute('aria-label', 'Abrir chat');
+      created.innerHTML = `<span class="sk-chat-icon-slot">${CHAT_BUBBLE_SVG}</span><span>Chat</span>`;
+      created.addEventListener('click', () => {
+        const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"], [class*="chat-panel"]');
+        if (dlg && typeof dlg.showModal === 'function' && !dlg.open) {
+          dlg.showModal();
+        } else if (dlg) {
+          dlg.classList.add('open');
+          dlg.style.display = '';
+        }
+        window.dispatchEvent(new CustomEvent('chat-opened'));
+      });
+      document.body.appendChild(created);
+    }
+    return created;
   }
 
   function isIncomingMessage(msg) {
@@ -235,7 +288,7 @@
     const msgEls = document.querySelectorAll('[data-message-id], [data-msg-id], .chat-message, .message-item, .message');
 
     msgEls.forEach(el => {
-      if (el.closest('[id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
+      if (el.closest('#skChatBubbleTrigger, [id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
       const id = el.getAttribute('data-message-id') || el.getAttribute('data-msg-id') || '';
       const msg = id ? byId.get(String(id)) : null;
       const isOutgoing =
@@ -274,7 +327,7 @@
         originalIconSlotHtml = existingIcon.outerHTML;
         existingIcon.replaceWith(slot);
       } else {
-        originalIconSlotHtml = '';
+        originalIconSlotHtml = CHAT_BUBBLE_SVG;
         btn.prepend(slot);
       }
     }
@@ -282,7 +335,7 @@
   }
 
   function renderChatNotificationBadge() {
-    const btn = findChatTrigger();
+    const btn = ensureChatTrigger();
     if (!btn) return;
 
     const computedPos = window.getComputedStyle(btn).position;
@@ -293,12 +346,8 @@
     const slot = ensureIconSlot(btn);
     const unread = countUnreadIncoming();
 
-    if (unread > 0) {
-      if (slot.innerHTML !== NEW_MSG_CHAT_SVG) {
-        slot.innerHTML = NEW_MSG_CHAT_SVG;
-      }
-    } else if (originalIconSlotHtml !== null && slot.innerHTML !== originalIconSlotHtml) {
-      slot.innerHTML = originalIconSlotHtml;
+    if (slot.innerHTML !== CHAT_BUBBLE_SVG) {
+      slot.innerHTML = CHAT_BUBBLE_SVG;
     }
 
     let badge = btn.querySelector('.sk-chat-unread-badge');
@@ -384,7 +433,7 @@
     });
 
     document.addEventListener('click', e => {
-      const trigger = findChatTrigger();
+      const trigger = findExistingChatTrigger() || $('skChatBubbleTrigger');
       if (trigger && (e.target === trigger || trigger.contains(e.target))) {
         setTimeout(() => {
           markVisibleIncomingAsRead();
