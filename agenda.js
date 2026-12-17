@@ -7,7 +7,12 @@
     projetista: 'Projetista',
     pos_vendas: 'Pós-vendas'
   };
-  const priorityLabels = { baixa: 'Baixa', normal: 'Normal', alta: 'Alta', urgente: 'Urgente' };
+  const priorityLabels = {
+    baixa: 'Baixa',
+    normal: 'Normal',
+    alta: 'Alta',
+    urgente: 'Urgente'
+  };
   const months = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
     'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
@@ -55,7 +60,7 @@
     return ['pos_vendas', 'admin_pos_vendas'].includes(r) ? 'pos_vendas' : 'vendas';
   }
 
-  function readLocalAppointments() {
+  function readAllStoredAppointments() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -65,7 +70,7 @@
     }
   }
 
-  function writeLocalAppointments(list) {
+  function writeAllStoredAppointments(list) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
     } catch (_) {}
@@ -78,7 +83,9 @@
     const id = String(a.id || '');
     const day = String(a.day || a.data_compromisso || a.date || '').slice(0, 10);
     const time = String(a.time || a.horario || '09:00').slice(0, 5);
-    const priority = ['baixa', 'normal', 'alta', 'urgente'].includes(a.priority) ? a.priority : (a.prioridade || 'normal');
+    const priority = ['baixa', 'normal', 'alta', 'urgente'].includes(a.priority)
+      ? a.priority
+      : (['baixa', 'normal', 'alta', 'urgente'].includes(a.prioridade) ? a.prioridade : 'normal');
     const body = String(a.body || a.descricao || a.titulo || '').trim();
     if (!id || !day || !body) return null;
     const ownerRole = normRole(a.owner_role || '');
@@ -96,133 +103,114 @@
     };
   }
 
-  function mergeAndFilterBySector(rows, monthFilter) {
+  function getMergedAppointmentsForSector(remoteRows) {
     const sector = currentSector();
     const byId = new Map();
-    for (const item of readLocalAppointments()) {
+
+    for (const item of readAllStoredAppointments()) {
       const norm = normalizeAppointment(item);
       if (norm) byId.set(norm.id, norm);
     }
-    for (const item of (Array.isArray(rows) ? rows : [])) {
+
+    for (const item of (Array.isArray(remoteRows) ? remoteRows : [])) {
       const norm = normalizeAppointment(item);
-      if (norm) byId.set(norm.id, norm);
+      if (norm) {
+        const existing = byId.get(norm.id);
+        byId.set(norm.id, existing ? { ...norm, sector: existing.sector || norm.sector } : norm);
+      }
     }
-    const merged = [...byId.values()];
-    writeLocalAppointments(merged);
-    return merged
+
+    const mergedAll = [...byId.values()];
+    writeAllStoredAppointments(mergedAll);
+
+    return mergedAll
       .filter(a => a.sector === sector)
-      .filter(a => !monthFilter || a.day.startsWith(monthFilter))
       .sort((a, b) => (a.day + ' ' + a.time).localeCompare(b.day + ' ' + b.time));
   }
 
-  async function fetchMonthAppointments(monthFilter) {
+  async function fetchAppointmentsFromCloud() {
     const sb = window.sbClient;
-    if (sb) {
-      const { data, error } = await sb.from('appointments').select('*');
-      if (error) throw error;
-      return mergeAndFilterBySector(data || [], monthFilter);
-    }
-    if (typeof window.api === 'function') {
-      const data = await window.api('GET', '', undefined, '/api/appointments?month=' + encodeURIComponent(monthFilter));
-      return mergeAndFilterBySector(Array.isArray(data) ? data : [], monthFilter);
-    }
-    return mergeAndFilterBySector([], monthFilter);
+    if (!sb) return null;
+    const { data, error } = await sb.from('appointments').select('*');
+    if (error) throw error;
+    return Array.isArray(data) ? data : [];
   }
 
-  async function createAppointment(payload) {
-    const acc = currentUser();
-    const r = currentRole();
-    const sec = currentSector();
+  async function persistAppointmentToCloud(record, mode = 'insert') {
+    const sb = window.sbClient;
+    if (!sb) return;
+
     const fullRow = {
-      id: 'appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-      day: payload.day,
-      time: payload.time,
-      priority: payload.priority || 'normal',
-      body: payload.body,
-      sector: sec,
-      owner_id: acc?.id || null,
-      owner_name: acc?.name || 'Equipe',
-      owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor'),
-      data: {
-        sector: sec,
-        owner_id: acc?.id || null,
-        owner_name: acc?.name || 'Equipe',
-        owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor')
-      }
+      id: record.id,
+      day: record.day,
+      time: record.time,
+      priority: record.priority,
+      body: record.body,
+      sector: record.sector,
+      owner_id: record.owner_id || null,
+      owner_name: record.owner_name || 'Equipe',
+      owner_role: record.owner_role
     };
 
-    const sb = window.sbClient;
-    if (sb) {
-      let { data, error } = await sb.from('appointments').insert(fullRow).select().maybeSingle();
-      if (error) {
-        const coreRow = {
-          id: fullRow.id,
-          day: fullRow.day,
-          time: fullRow.time,
-          priority: fullRow.priority,
-          body: fullRow.body,
-          owner_id: fullRow.owner_id,
-          owner_name: fullRow.owner_name,
-          owner_role: fullRow.owner_role
+    if (mode === 'update') {
+      const { error } = await sb.from('appointments').update({
+        day: record.day,
+        time: record.time,
+        priority: record.priority,
+        body: record.body
+      }).eq('id', record.id);
+      if (error) throw error;
+      return;
+    }
+
+    if (mode === 'delete') {
+      const { error } = await sb.from('appointments').delete().eq('id', record.id);
+      if (error) throw error;
+      return;
+    }
+
+    let { error } = await sb.from('appointments').insert(fullRow);
+    if (error) {
+      const coreRow = {
+        id: record.id,
+        day: record.day,
+        time: record.time,
+        priority: record.priority,
+        body: record.body,
+        owner_id: record.owner_id || null,
+        owner_name: record.owner_name || 'Equipe',
+        owner_role: record.owner_role
+      };
+      const r1 = await sb.from('appointments').insert(coreRow);
+      if (!r1.error) {
+        error = null;
+      } else {
+        const minRow = {
+          day: record.day,
+          time: record.time,
+          priority: record.priority,
+          body: record.body
         };
-        const r1 = await sb.from('appointments').insert(coreRow).select().maybeSingle();
-        if (!r1.error) {
-          data = r1.data;
-          error = null;
-        } else {
-          const minRow = { day: fullRow.day, time: fullRow.time, priority: fullRow.priority, body: fullRow.body };
-          const r2 = await sb.from('appointments').insert(minRow).select().maybeSingle();
-          if (!r2.error) {
-            data = r2.data;
-            error = null;
-          } else {
-            error = r2.error;
-          }
-        }
+        const r2 = await sb.from('appointments').insert(minRow);
+        error = r2.error || null;
       }
-      if (error) throw error;
-      const saved = normalizeAppointment({ ...fullRow, ...(data || {}), sector: sec, owner_role: fullRow.owner_role }) || fullRow;
-      const currentAll = readLocalAppointments().filter(x => x.id !== saved.id);
-      writeLocalAppointments([...currentAll, saved]);
-      return saved;
     }
-
-    const currentAll = readLocalAppointments().filter(x => x.id !== fullRow.id);
-    writeLocalAppointments([...currentAll, fullRow]);
-    return fullRow;
+    if (error) throw error;
   }
 
-  async function updateAppointment(id, payload) {
-    const sec = currentSector();
-    const patch = {
-      day: payload.day,
-      time: payload.time,
-      priority: payload.priority || 'normal',
-      body: payload.body
-    };
-    const sb = window.sbClient;
-    if (sb) {
-      const { error } = await sb.from('appointments').update(patch).eq('id', id);
-      if (error) throw error;
-    }
-    const existing = readLocalAppointments().find(x => x.id === id) || { id, sector: sec };
-    const updated = normalizeAppointment({ ...existing, ...patch, sector: existing.sector || sec }) || { ...existing, ...patch };
-    const nextList = readLocalAppointments().map(x => x.id === id ? updated : x);
-    writeLocalAppointments(nextList);
-    return updated;
-  }
-
-  async function removeAppointment(id) {
-    const sb = window.sbClient;
-    if (sb) {
-      const { error } = await sb.from('appointments').delete().eq('id', id);
-      if (error) throw error;
-    }
-    const nextList = readLocalAppointments().filter(x => String(x.id) !== String(id));
-    writeLocalAppointments(nextList);
+  function ensureAgendaTrigger() {
+    if ($('agendaOpen')) return;
+    const nav = document.querySelector('.organization-nav') || document.body;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'agendaOpen';
+    btn.innerHTML = '<i class="fa-solid fa-calendar-days"></i> Agenda';
+    btn.style.cssText = 'position:fixed;top:12px;left:16px;z-index:66;background:#f59e0b;color:#0f172a;font-weight:700;border:none;border-radius:10px;padding:8px 15px;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:0 4px 12px rgba(0,0,0,0.25);';
+    nav.append(btn);
   }
 
   function ensureAgendaModal() {
+    ensureAgendaTrigger();
     if ($('agendaDialog')) return;
     const wrap = document.createElement('div');
     wrap.innerHTML = `
@@ -271,8 +259,8 @@
                     <option value="urgente">Vermelho · Urgente</option>
                   </select>
                 </label>
-                <label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o compromisso do seu setor…" required></textarea></label>
-                <p class="org-muted">Você pode adicionar vários compromissos na mesma data e horário.</p>
+                <label>Compromisso<textarea id="appointmentBody" rows="3" maxlength="4000" placeholder="Escreva o compromisso para deixar armazenado…" required></textarea></label>
+                <p class="org-muted">Os compromissos ficam armazenados e visíveis para toda a equipe do seu setor.</p>
                 <div class="org-fields">
                   <button class="org-primary" type="submit" id="appointmentSave">Adicionar compromisso</button>
                   <button type="button" id="appointmentCancel" hidden>Cancelar edição</button>
@@ -316,8 +304,8 @@
     const sec = currentSector();
     if ($('agendaScope')) {
       $('agendaScope').textContent = sec === 'pos_vendas'
-        ? 'Agenda do Pós-Vendas: visível apenas para membros do Pós-Vendas (Administrador - Pós-vendas e Pós-vendas).'
-        : 'Agenda de Vendas: visível apenas para membros de Vendas (Administrador - Vendas, Vendedor e Projetista).';
+        ? 'Agenda do Pós-Vendas: compromissos armazenados apenas para membros do Pós-Vendas (Administrador - Pós-vendas e Pós-vendas).'
+        : 'Agenda de Vendas: compromissos armazenados apenas para membros de Vendas (Administrador - Vendas, Vendedor e Projetista).';
     }
     populateSectorOwnerFilter();
   }
@@ -406,7 +394,7 @@
     if (!entries.length) {
       const empty = document.createElement('p');
       empty.className = 'org-empty';
-      empty.textContent = 'Nenhum compromisso nesta data. Organize seu dia no campo abaixo.';
+      empty.textContent = 'Nenhum compromisso armazenado nesta data. Adicione um compromisso abaixo.';
       container.append(empty);
       return;
     }
@@ -443,17 +431,19 @@
         remove.type = 'button';
         remove.textContent = 'Excluir';
         remove.onclick = async () => {
-          if (!confirm('Excluir este compromisso da agenda do setor?')) return;
+          if (!confirm('Excluir este compromisso armazenado da agenda?')) return;
           remove.disabled = true;
+          const remaining = readAllStoredAppointments().filter(a => String(a.id) !== String(entry.id));
+          writeAllStoredAppointments(remaining);
+          appointments = appointments.filter(a => String(a.id) !== String(entry.id));
+          if ($('appointmentId').value === entry.id) resetEditor();
+          renderCalendar();
+          renderDay();
           try {
-            await removeAppointment(entry.id);
-            appointments = appointments.filter(a => a.id !== entry.id);
-            if ($('appointmentId').value === entry.id) resetEditor();
-            renderCalendar();
-            renderDay();
-          } catch (e) {
-            if ($('agendaStatus')) $('agendaStatus').textContent = e.message || 'Erro ao excluir compromisso.';
-            remove.disabled = false;
+            await persistAppointmentToCloud(entry, 'delete');
+            if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso removido.';
+          } catch (_) {
+            if ($('agendaStatus')) $('agendaStatus').textContent = 'Removido localmente.';
           }
         };
         actions.append(edit, remove);
@@ -464,25 +454,33 @@
   }
 
   async function syncAgenda() {
-    if (!currentRole()) return;
     ensureAgendaModal();
     updateScopeText();
     const req = ++requestId;
-    if ($('agendaStatus')) $('agendaStatus').textContent = 'Carregando compromissos…';
+
+    // Carrega imediatamente do armazenamento local para exibição instantânea e estável
+    appointments = getMergedAppointmentsForSector([]);
+    renderCalendar();
+    renderDay();
+
+    if (!currentRole()) return;
+
     try {
-      const rows = await fetchMonthAppointments(month);
+      const remote = await fetchAppointmentsFromCloud();
       if (req !== requestId) return;
-      appointments = rows;
+      if (Array.isArray(remote)) {
+        appointments = getMergedAppointmentsForSector(remote);
+        renderCalendar();
+        renderDay();
+      }
       if ($('agendaStatus')) $('agendaStatus').textContent = '';
-      renderCalendar();
-      renderDay();
     } catch (e) {
       if (req !== requestId) return;
-      appointments = mergeAndFilterBySector([], month);
+      appointments = getMergedAppointmentsForSector([]);
       renderCalendar();
       renderDay();
       if ($('agendaStatus')) {
-        $('agendaStatus').textContent = 'Salvo localmente (Supabase: ' + (e.message || 'verifique a tabela appointments') + ').';
+        $('agendaStatus').textContent = 'Compromissos armazenados localmente neste navegador.';
       }
     }
   }
@@ -500,9 +498,10 @@
 
     if ($('agendaOpen')) {
       $('agendaOpen').onclick = () => {
-        if (!currentRole()) return;
+        ensureAgendaModal();
+        bindEvents();
         setMonth(month);
-        resetEditor();
+        if (!$('appointmentDay')?.value) resetEditor();
         updateScopeText();
         $('agendaDialog')?.showModal();
         syncAgenda();
@@ -571,64 +570,83 @@
     if ($('appointmentForm')) {
       $('appointmentForm').onsubmit = async event => {
         event.preventDefault();
-        if (saving || !currentRole()) return;
+        if (saving) return;
         saving = true;
-        $('appointmentSave').disabled = true;
-        if ($('agendaStatus')) $('agendaStatus').textContent = 'Salvando compromisso…';
+        if ($('appointmentSave')) $('appointmentSave').disabled = true;
 
-        const id = $('appointmentId').value;
-        const payload = {
-          day: $('appointmentDay').value,
-          time: $('appointmentTime').value,
-          priority: $('appointmentPriority').value,
-          body: $('appointmentBody').value.trim()
+        const existingId = $('appointmentId')?.value || '';
+        const day = $('appointmentDay')?.value || selected;
+        const time = $('appointmentTime')?.value || '09:00';
+        const priority = $('appointmentPriority')?.value || 'normal';
+        const body = ($('appointmentBody')?.value || '').trim();
+
+        if (!day || !time || !body) {
+          if ($('agendaStatus')) $('agendaStatus').textContent = 'Preencha data, horário e descrição do compromisso.';
+          saving = false;
+          if ($('appointmentSave')) $('appointmentSave').disabled = false;
+          return;
+        }
+
+        const acc = currentUser();
+        const r = currentRole();
+        const sec = currentSector();
+        const record = {
+          id: existingId || ('appt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)),
+          day,
+          time,
+          priority,
+          body,
+          sector: sec,
+          owner_id: acc?.id || '',
+          owner_name: acc?.name || 'Equipe',
+          owner_role: r || (sec === 'pos_vendas' ? 'pos_vendas' : 'vendedor')
         };
 
+        // Armazena imediatamente no localStorage e na memória da agenda
+        const allStored = readAllStoredAppointments().filter(x => String(x.id) !== String(record.id));
+        allStored.push(record);
+        writeAllStoredAppointments(allStored);
+
+        selected = day;
+        setMonth(day.slice(0, 7));
+        appointments = getMergedAppointmentsForSector([]);
+        resetEditor();
+        renderCalendar();
+        renderDay();
+
+        if ($('agendaStatus')) $('agendaStatus').textContent = 'Compromisso armazenado com sucesso.';
+
+        // Tenta persistir também na nuvem (Supabase) sem apagar o que já ficou armazenado
         try {
-          if (!payload.day || !payload.time || !payload.body) {
-            throw new Error('Preencha data, horário e descrição do compromisso.');
+          if (currentRole()) {
+            await persistAppointmentToCloud(record, existingId ? 'update' : 'insert');
           }
-          const saved = id ? await updateAppointment(id, payload) : await createAppointment(payload);
-          selected = payload.day;
-          setMonth(selected.slice(0, 7));
-          resetEditor();
-          await syncAgenda();
-          if (saved && $('agendaStatus')) $('agendaStatus').textContent = 'Compromisso salvo na agenda do setor.';
-        } catch (e) {
-          if ($('agendaStatus')) $('agendaStatus').textContent = e.message || 'Erro ao salvar compromisso.';
+        } catch (_) {
+          if ($('agendaStatus')) {
+            $('agendaStatus').textContent = 'Compromisso armazenado neste navegador.';
+          }
         } finally {
           saving = false;
-          $('appointmentSave').disabled = false;
+          if ($('appointmentSave')) $('appointmentSave').disabled = false;
         }
       };
     }
   }
 
   function onRoleChange() {
-    appointments = [];
     selected = localDay(new Date());
     month = selected.slice(0, 7);
     resetEditor();
     updateScopeText();
-    if ($('agendaDialog')?.open) {
-      if (!currentRole()) $('agendaDialog').close();
-      else syncAgenda();
-    } else if (currentRole()) {
-      syncAgenda().catch(() => {});
-    }
+    syncAgenda().catch(() => {});
   }
 
   window.addEventListener('account-role-change', onRoleChange);
   window.addEventListener('chat-role-change', onRoleChange);
   document.addEventListener('DOMContentLoaded', () => {
     bindEvents();
-    if (currentRole()) syncAgenda().catch(() => {});
+    syncAgenda().catch(() => {});
   });
-  setInterval(() => {
-    if (currentRole() && $('agendaDialog')?.open && !document.hidden && !saving) {
-      syncAgenda().catch(() => {});
-    }
-  }, 30000);
 
   window.agendaModule = {
     sync: syncAgenda,
