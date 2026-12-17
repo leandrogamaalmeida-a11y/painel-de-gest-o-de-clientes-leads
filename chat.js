@@ -11,7 +11,6 @@
   let readIds = new Set();
   let deliveredIds = new Set();
   let isUpdatingDom = false;
-  let debounceTimer = null;
 
   const $ = id => document.getElementById(id);
 
@@ -56,8 +55,10 @@
   }
 
   function isChatOpen() {
+    const fallbackWin = $('skChatFallbackWindow');
+    if (fallbackWin && fallbackWin.style.display !== 'none') return true;
     const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"].open, [class*="chat-panel"].open, .chat-open');
-    if (dlg && (dlg.open || dlg.offsetParent !== null)) return true;
+    if (dlg && (dlg.open || (dlg.offsetParent !== null && window.getComputedStyle(dlg).display !== 'none'))) return true;
     return Boolean(document.body.classList.contains('chat-open') || document.body.dataset.chatOpen === 'true');
   }
 
@@ -104,8 +105,155 @@
         border: none; border-radius: 999px; padding: 10px 16px; font-weight: 700; font-size: 14px;
         cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
       }
+      #skChatFallbackWindow {
+        position: fixed; right: 20px; bottom: 74px; width: 340px; max-width: calc(100vw - 32px);
+        background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 14px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); z-index: 75; display: none; flex-direction: column; overflow: hidden;
+      }
+      #skChatFallbackHeader {
+        background: #1e293b; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;
+        border-bottom: 1px solid #334155; font-weight: 700; font-size: 14px; color: #f59e0b;
+      }
+      #skChatFallbackClose {
+        background: transparent; border: none; color: #cbd5e1; font-size: 18px; cursor: pointer; line-height: 1;
+      }
+      #skChatFallbackBody {
+        padding: 12px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; font-size: 13px;
+      }
+      .sk-chat-msg-row {
+        background: #1e293b; border-radius: 10px; padding: 8px 10px; border: 1px solid #334155;
+      }
+      .sk-chat-msg-row.is-out {
+        background: #27272a; border-color: #f59e0b;
+      }
+      .sk-chat-msg-meta {
+        font-size: 11px; color: #94a3b8; margin-top: 4px; display: flex; align-items: center; justify-content: space-between;
+      }
+      #skChatFallbackForm {
+        display: flex; gap: 6px; padding: 10px; border-top: 1px solid #334155; background: #1e293b;
+      }
+      #skChatFallbackInput {
+        flex: 1; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 7px 10px; font-size: 13px;
+      }
+      #skChatFallbackSend {
+        background: #f59e0b; color: #0f172a; border: none; border-radius: 8px; padding: 7px 12px; font-weight: 700; cursor: pointer; font-size: 13px;
+      }
     `;
     document.head.appendChild(style);
+  }
+
+  function ensureFallbackWindow() {
+    if ($('skChatFallbackWindow') || !document.body) return;
+    const win = document.createElement('div');
+    win.id = 'skChatFallbackWindow';
+    win.innerHTML = `
+      <div id="skChatFallbackHeader">
+        <span>Chat da Equipe</span>
+        <button type="button" id="skChatFallbackClose" aria-label="Fechar chat">×</button>
+      </div>
+      <div id="skChatFallbackBody"></div>
+      <form id="skChatFallbackForm">
+        <input type="text" id="skChatFallbackInput" placeholder="Digite uma mensagem..." autocomplete="off" required>
+        <button type="submit" id="skChatFallbackSend">Enviar</button>
+      </form>
+    `;
+    document.body.appendChild(win);
+
+    $('skChatFallbackClose')?.addEventListener('click', () => {
+      win.style.display = 'none';
+      document.body.classList.remove('chat-open');
+    });
+
+    $('skChatFallbackForm')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const input = $('skChatFallbackInput');
+      const text = (input?.value || '').trim();
+      if (!text) return;
+      const newMsg = {
+        id: 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        text,
+        body: text,
+        sender_id: currentUserId() || 'self',
+        sender_name: currentUserName() || 'Você',
+        isSelf: true,
+        status: 'sent',
+        created_at: new Date().toISOString()
+      };
+      cachedMessages.push(newMsg);
+      persistSets();
+      if (input) input.value = '';
+      renderFallbackMessages();
+      renderAll();
+
+      const sb = window.sbClient;
+      if (sb) {
+        sb.from('messages').insert({
+          id: newMsg.id,
+          body: newMsg.body,
+          sender_id: newMsg.sender_id,
+          sender_name: newMsg.sender_name,
+          status: 'sent'
+        }).then(({ error }) => {
+          if (!error) {
+            newMsg.delivered = true;
+            newMsg.status = 'delivered';
+            persistSets();
+            renderFallbackMessages();
+            renderAll();
+          }
+        }, () => {});
+      }
+    });
+  }
+
+  function renderFallbackMessages() {
+    const bodyEl = $('skChatFallbackBody');
+    if (!bodyEl) return;
+    if (!cachedMessages.length) {
+      bodyEl.innerHTML = '<div style="color:#94a3b8;text-align:center;padding:12px;">Nenhuma mensagem ainda.</div>';
+      return;
+    }
+    bodyEl.innerHTML = cachedMessages.map(m => {
+      const out = !isIncomingMessage(m);
+      const st = getMessageStatus(m);
+      const author = out ? (m.sender_name || 'Você') : (m.sender_name || 'Equipe');
+      const txt = m.text || m.body || '';
+      return `
+        <div class="sk-chat-msg-row ${out ? 'is-out' : ''}" data-message-id="${String(m.id || '')}" data-outgoing="${out ? 'true' : 'false'}" data-status="${st}">
+          <div><strong>${author}:</strong> ${txt}</div>
+          <div class="sk-chat-msg-meta">
+            <span>${st === 'read' ? 'Lido' : (st === 'delivered' ? 'Entregue' : 'Enviado')}</span>
+            ${out ? renderButterfliesHtml(st) : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function openChatSurface() {
+    const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"], [class*="chat-panel"]');
+    if (dlg) {
+      if (typeof dlg.showModal === 'function' && !dlg.open) {
+        try { dlg.showModal(); } catch (_) {}
+      }
+      dlg.classList.add('open');
+      if (window.getComputedStyle(dlg).display === 'none') dlg.style.display = 'block';
+      document.body.classList.add('chat-open');
+      window.dispatchEvent(new CustomEvent('chat-opened'));
+      return;
+    }
+
+    ensureFallbackWindow();
+    const win = $('skChatFallbackWindow');
+    if (win) {
+      const willOpen = win.style.display === 'none' || !win.style.display;
+      win.style.display = willOpen ? 'flex' : 'none';
+      document.body.classList.toggle('chat-open', willOpen);
+      if (willOpen) {
+        renderFallbackMessages();
+        window.dispatchEvent(new CustomEvent('chat-opened'));
+      }
+    }
   }
 
   function findExistingChatTrigger() {
@@ -113,7 +261,7 @@
     if (direct) return direct;
     const candidates = document.querySelectorAll('button, [role="button"], a');
     for (const el of candidates) {
-      if (el.id === 'agendaOpen' || el.closest('#agendaDialog')) continue;
+      if (el.id === 'agendaOpen' || el.id === 'skChatBubbleTrigger' || el.closest('#agendaDialog, #skChatFallbackWindow')) continue;
       const label = `${el.textContent || ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`.toLowerCase();
       if (label.includes('chat')) return el;
     }
@@ -124,6 +272,16 @@
     const existing = findExistingChatTrigger();
     if (existing) {
       if (existing.style.display === 'none') existing.style.display = '';
+      if (!existing.dataset.skChatBound) {
+        existing.dataset.skChatBound = '1';
+        existing.addEventListener('click', () => {
+          setTimeout(() => {
+            if (!isChatOpen()) openChatSurface();
+            markVisibleIncomingAsRead();
+            renderAll();
+          }, 50);
+        });
+      }
       return existing;
     }
     let created = $('skChatBubbleTrigger');
@@ -134,10 +292,11 @@
       created.setAttribute('aria-label', 'Abrir chat');
       created.innerHTML = `<span class="sk-chat-icon-slot">${CHAT_BUBBLE_SVG}</span><span>Chat</span>`;
       created.addEventListener('click', () => {
-        const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"], [class*="chat-panel"]');
-        if (dlg && typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
-        else if (dlg) { dlg.classList.add('open'); dlg.style.display = ''; }
-        window.dispatchEvent(new CustomEvent('chat-opened'));
+        openChatSurface();
+        setTimeout(() => {
+          markVisibleIncomingAsRead();
+          renderAll();
+        }, 50);
       });
       document.body.appendChild(created);
     }
@@ -173,7 +332,10 @@
         if (sb) sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.id).then(() => {}, () => {});
       }
     }
-    if (changed) persistSets();
+    if (changed) {
+      persistSets();
+      renderFallbackMessages();
+    }
   }
 
   function markIncomingAsDelivered() {
@@ -197,7 +359,7 @@
     const byId = new Map(cachedMessages.map(m => [String(m.id ?? ''), m]));
     const msgEls = document.querySelectorAll('[data-message-id], [data-msg-id], .chat-message, .message-item, .message');
     msgEls.forEach(el => {
-      if (el.closest('#skChatBubbleTrigger, [id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
+      if (el.closest('#skChatBubbleTrigger, #skChatFallbackWindow, [id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
       const id = el.getAttribute('data-message-id') || el.getAttribute('data-msg-id') || '';
       const msg = id ? byId.get(String(id)) : null;
       const isOutgoing = el.classList.contains('outgoing') || el.classList.contains('sent') || el.classList.contains('self') || el.dataset.outgoing === 'true' || (msg && !isIncomingMessage(msg));
@@ -255,14 +417,10 @@
     try {
       renderMessageButterflies();
       renderChatNotificationBadge();
+      if (isChatOpen()) renderFallbackMessages();
     } finally {
       isUpdatingDom = false;
     }
-  }
-
-  function scheduleRender() {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(renderAll, 120);
   }
 
   function ingestMessages(list) {
@@ -311,12 +469,6 @@
       markVisibleIncomingAsRead();
       renderAll();
     });
-    document.addEventListener('click', e => {
-      const trigger = findExistingChatTrigger() || $('skChatBubbleTrigger');
-      if (trigger && (e.target === trigger || trigger.contains(e.target))) {
-        setTimeout(() => { markVisibleIncomingAsRead(); renderAll(); }, 80);
-      }
-    });
     const sb = window.sbClient;
     if (sb && typeof sb.channel === 'function') {
       try {
@@ -330,18 +482,24 @@
     }
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function boot() {
     initSets();
     injectStyles();
+    ensureFallbackWindow();
     hookChatEvents();
     renderAll();
     syncMessagesFromCloud();
-    const observer = new MutationObserver(() => {
-      if (isUpdatingDom) return;
-      scheduleRender();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  });
+    setInterval(() => {
+      if (isChatOpen()) markVisibleIncomingAsRead();
+      renderAll();
+    }, 2500);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
 
   window.skChatStatus = { ingest: ingestMessages, sync: syncMessagesFromCloud, markRead: markVisibleIncomingAsRead, refresh: renderAll };
 })();

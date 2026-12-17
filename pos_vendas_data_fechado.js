@@ -1,7 +1,6 @@
 (() => {
   const CLOSED_DATES_KEY = 'sk_pos_vendas_closed_dates_v1';
   let isRendering = false;
-  let timer = null;
 
   function todayPtBr() {
     return new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -86,11 +85,6 @@
     }
   }
 
-  function scheduleRender() {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(renderClosedDatesInPosVendas, 120);
-  }
-
   document.addEventListener('change', event => {
     const el = event.target;
     if (!el || el.type !== 'checkbox') return;
@@ -108,15 +102,17 @@
     } else if (id && map[id]) {
       delete map[id]; writeClosedDatesMap(map);
     }
-    scheduleRender();
+    setTimeout(renderClosedDatesInPosVendas, 60);
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
+  function bootPosVendas() {
     renderClosedDatesInPosVendas();
-    const observer = new MutationObserver(() => {
-      if (isRendering) return;
-      scheduleRender();
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  });
+    setInterval(renderClosedDatesInPosVendas, 2500);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootPosVendas, { once: true });
+  } else {
+    bootPosVendas();
+  }
 })();
