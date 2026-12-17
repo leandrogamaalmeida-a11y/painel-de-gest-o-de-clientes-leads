@@ -10,7 +10,8 @@
   let cachedMessages = [];
   let readIds = new Set();
   let deliveredIds = new Set();
-  let originalTriggerHtml = '';
+  let isUpdatingDom = false;
+  let originalIconSlotHtml = null;
 
   const $ = id => document.getElementById(id);
 
@@ -116,12 +117,6 @@
       .sk-butterfly-group.is-read .sk-butterfly {
         color: #f59e0b;
       }
-      .sk-chat-badge-wrapper {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
       .sk-chat-unread-badge {
         position: absolute;
         top: -7px;
@@ -144,6 +139,12 @@
         width: 20px;
         height: 20px;
         flex: 0 0 auto;
+        vertical-align: middle;
+      }
+      .sk-chat-icon-slot {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
       }
     `;
     document.head.appendChild(style);
@@ -153,7 +154,7 @@
     return (
       $('chatOpen') ||
       $('openChat') ||
-      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [aria-label*="chat" i], [id*="chatOpen" i], .chat-trigger, .chat-btn') ||
+      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [id*="chatOpen" i], .chat-trigger, .chat-btn') ||
       null
     );
   }
@@ -203,8 +204,7 @@
 
     if (changed) {
       persistSets();
-      renderMessageButterflies();
-      renderChatNotificationBadge();
+      renderAll();
     }
   }
 
@@ -227,7 +227,6 @@
     }
     if (changed) {
       persistSets();
-      renderMessageButterflies();
     }
   }
 
@@ -236,6 +235,7 @@
     const msgEls = document.querySelectorAll('[data-message-id], [data-msg-id], .chat-message, .message-item, .message');
 
     msgEls.forEach(el => {
+      if (el.closest('[id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
       const id = el.getAttribute('data-message-id') || el.getAttribute('data-msg-id') || '';
       const msg = id ? byId.get(String(id)) : null;
       const isOutgoing =
@@ -248,47 +248,83 @@
       if (!isOutgoing) return;
 
       const status = msg ? getMessageStatus(msg) : (el.dataset.status || 'sent');
-      let holder = el.querySelector('.sk-butterfly-group');
+      const nextHtml = renderButterfliesHtml(status);
+      const target = el.querySelector('.message-meta, .msg-meta, .message-status, .msg-status, .timestamp, time') || el;
+      let holder = target.querySelector('.sk-butterfly-group');
+
       if (!holder) {
-        const target = el.querySelector('.message-meta, .msg-meta, .message-status, .msg-status, .timestamp, time') || el;
         const wrap = document.createElement('span');
-        wrap.innerHTML = renderButterfliesHtml(status);
-        holder = wrap.firstElementChild;
-        target.appendChild(holder);
-      } else {
-        holder.outerHTML = renderButterfliesHtml(status);
+        wrap.innerHTML = nextHtml;
+        if (wrap.firstElementChild) target.appendChild(wrap.firstElementChild);
+      } else if (holder.outerHTML !== nextHtml) {
+        const wrap = document.createElement('span');
+        wrap.innerHTML = nextHtml;
+        if (wrap.firstElementChild) holder.replaceWith(wrap.firstElementChild);
       }
     });
+  }
+
+  function ensureIconSlot(btn) {
+    let slot = btn.querySelector('.sk-chat-icon-slot');
+    if (!slot) {
+      const existingIcon = btn.querySelector('svg, i');
+      slot = document.createElement('span');
+      slot.className = 'sk-chat-icon-slot';
+      if (existingIcon) {
+        originalIconSlotHtml = existingIcon.outerHTML;
+        existingIcon.replaceWith(slot);
+      } else {
+        originalIconSlotHtml = '';
+        btn.prepend(slot);
+      }
+    }
+    return slot;
   }
 
   function renderChatNotificationBadge() {
     const btn = findChatTrigger();
     if (!btn) return;
 
-    if (!originalTriggerHtml) {
-      originalTriggerHtml = btn.innerHTML;
+    const computedPos = window.getComputedStyle(btn).position;
+    if (computedPos === 'static') {
+      btn.style.position = 'relative';
     }
 
+    const slot = ensureIconSlot(btn);
     const unread = countUnreadIncoming();
 
     if (unread > 0) {
-      const textMatch = btn.textContent ? btn.textContent.replace(/\d+/g, '').trim() : '';
-      const labelText = textMatch || 'Chat';
-      btn.innerHTML = `${NEW_MSG_CHAT_SVG}<span>${labelText}</span>`;
-    } else if (originalTriggerHtml) {
-      btn.innerHTML = originalTriggerHtml;
+      if (slot.innerHTML !== NEW_MSG_CHAT_SVG) {
+        slot.innerHTML = NEW_MSG_CHAT_SVG;
+      }
+    } else if (originalIconSlotHtml !== null && slot.innerHTML !== originalIconSlotHtml) {
+      slot.innerHTML = originalIconSlotHtml;
     }
 
     let badge = btn.querySelector('.sk-chat-unread-badge');
+    const badgeText = unread > 99 ? '99+' : String(unread);
     if (unread > 0) {
       if (!badge) {
         badge = document.createElement('span');
         badge.className = 'sk-chat-unread-badge';
+        badge.textContent = badgeText;
         btn.appendChild(badge);
+      } else if (badge.textContent !== badgeText) {
+        badge.textContent = badgeText;
       }
-      badge.textContent = unread > 99 ? '99+' : String(unread);
     } else if (badge) {
       badge.remove();
+    }
+  }
+
+  function renderAll() {
+    if (isUpdatingDom) return;
+    isUpdatingDom = true;
+    try {
+      renderMessageButterflies();
+      renderChatNotificationBadge();
+    } finally {
+      isUpdatingDom = false;
     }
   }
 
@@ -316,8 +352,7 @@
     } else {
       persistSets();
     }
-    renderMessageButterflies();
-    renderChatNotificationBadge();
+    renderAll();
   }
 
   async function syncMessagesFromCloud() {
@@ -335,20 +370,17 @@
     window.addEventListener('chat-messages-updated', e => {
       if (Array.isArray(e.detail)) ingestMessages(e.detail);
       else if (Array.isArray(e.detail?.messages)) ingestMessages(e.detail.messages);
-      renderMessageButterflies();
-      renderChatNotificationBadge();
+      renderAll();
     });
 
     window.addEventListener('chat-message-received', e => {
       if (e.detail) ingestMessages([e.detail]);
-      renderMessageButterflies();
-      renderChatNotificationBadge();
+      renderAll();
     });
 
     window.addEventListener('chat-opened', () => {
       markVisibleIncomingAsRead();
-      renderMessageButterflies();
-      renderChatNotificationBadge();
+      renderAll();
     });
 
     document.addEventListener('click', e => {
@@ -356,8 +388,7 @@
       if (trigger && (e.target === trigger || trigger.contains(e.target))) {
         setTimeout(() => {
           markVisibleIncomingAsRead();
-          renderMessageButterflies();
-          renderChatNotificationBadge();
+          renderAll();
         }, 60);
       }
     });
@@ -382,14 +413,13 @@
     initSets();
     injectStyles();
     hookChatEvents();
-    renderMessageButterflies();
-    renderChatNotificationBadge();
+    renderAll();
     syncMessagesFromCloud();
 
     const observer = new MutationObserver(() => {
+      if (isUpdatingDom) return;
       if (isChatOpen()) markVisibleIncomingAsRead();
-      renderMessageButterflies();
-      renderChatNotificationBadge();
+      renderAll();
     });
     observer.observe(document.body, { childList: true, subtree: true });
   });
@@ -398,9 +428,6 @@
     ingest: ingestMessages,
     sync: syncMessagesFromCloud,
     markRead: markVisibleIncomingAsRead,
-    refresh: () => {
-      renderMessageButterflies();
-      renderChatNotificationBadge();
-    }
+    refresh: renderAll
   };
 })();
