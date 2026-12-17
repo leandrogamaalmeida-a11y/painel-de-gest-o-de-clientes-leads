@@ -11,7 +11,7 @@
   let readIds = new Set();
   let deliveredIds = new Set();
   let isUpdatingDom = false;
-  let originalIconSlotHtml = null;
+  let debounceTimer = null;
 
   const $ = id => document.getElementById(id);
 
@@ -28,9 +28,7 @@
   function loadJson(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw);
-      return parsed ?? fallback;
+      return raw ? (JSON.parse(raw) ?? fallback) : fallback;
     } catch (_) {
       return fallback;
     }
@@ -48,9 +46,7 @@
     readIds = new Set(Array.isArray(rList) ? rList.map(String) : []);
     deliveredIds = new Set(Array.isArray(dList) ? dList.map(String) : []);
     const mList = loadJson(MSG_STORE_KEY, []);
-    if (Array.isArray(mList) && mList.length) {
-      cachedMessages = mList;
-    }
+    if (Array.isArray(mList) && mList.length) cachedMessages = mList;
   }
 
   function persistSets() {
@@ -62,19 +58,14 @@
   function isChatOpen() {
     const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"].open, [class*="chat-panel"].open, .chat-open');
     if (dlg && (dlg.open || dlg.offsetParent !== null)) return true;
-    const bodyOpen = document.body.classList.contains('chat-open') || document.body.dataset.chatOpen === 'true';
-    return Boolean(bodyOpen);
+    return Boolean(document.body.classList.contains('chat-open') || document.body.dataset.chatOpen === 'true');
   }
 
   function getMessageStatus(msg) {
     const id = String(msg?.id ?? '');
     if (!id) return 'sent';
-    if (msg?.read === true || msg?.lido === true || msg?.status === 'read' || readIds.has(id)) {
-      return 'read';
-    }
-    if (msg?.delivered === true || msg?.entregue === true || msg?.status === 'delivered' || deliveredIds.has(id)) {
-      return 'delivered';
-    }
+    if (msg?.read === true || msg?.lido === true || msg?.status === 'read' || readIds.has(id)) return 'read';
+    if (msg?.delivered === true || msg?.entregue === true || msg?.status === 'delivered' || deliveredIds.has(id)) return 'delivered';
     return 'sent';
   }
 
@@ -96,85 +87,30 @@
     const style = document.createElement('style');
     style.id = 'skChatButterfliesStyle';
     style.textContent = `
-      .sk-butterfly-group {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-        margin-left: 6px;
-        vertical-align: middle;
-      }
-      .sk-butterfly {
-        width: 13px;
-        height: 13px;
-        flex: 0 0 auto;
-      }
-      .sk-butterfly-group.is-sent .sk-butterfly {
-        color: #94a3b8;
-      }
-      .sk-butterfly-group.is-delivered .sk-butterfly {
-        color: #cbd5e1;
-      }
-      .sk-butterfly-group.is-read .sk-butterfly {
-        color: #f59e0b;
-      }
+      .sk-butterfly-group { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; vertical-align: middle; }
+      .sk-butterfly { width: 13px; height: 13px; flex: 0 0 auto; }
+      .sk-butterfly-group.is-sent .sk-butterfly { color: #94a3b8; }
+      .sk-butterfly-group.is-delivered .sk-butterfly { color: #cbd5e1; }
+      .sk-butterfly-group.is-read .sk-butterfly { color: #f59e0b; }
       .sk-chat-unread-badge {
-        position: absolute;
-        top: -7px;
-        right: -8px;
-        min-width: 18px;
-        height: 18px;
-        padding: 0 5px;
-        border-radius: 999px;
-        background: #ef4444;
-        color: #ffffff;
-        font-size: 11px;
-        font-weight: 700;
-        line-height: 18px;
-        text-align: center;
-        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-        pointer-events: none;
-        z-index: 5;
+        position: absolute; top: -7px; right: -8px; min-width: 18px; height: 18px; padding: 0 5px;
+        border-radius: 999px; background: #ef4444; color: #ffffff; font-size: 11px; font-weight: 700;
+        line-height: 18px; text-align: center; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); pointer-events: none; z-index: 5;
       }
-      .sk-chat-ref-icon {
-        width: 22px;
-        height: 22px;
-        flex: 0 0 auto;
-        vertical-align: middle;
-      }
-      .sk-chat-icon-slot {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-      }
+      .sk-chat-ref-icon { width: 22px; height: 22px; flex: 0 0 auto; vertical-align: middle; }
+      .sk-chat-icon-slot { display: inline-flex; align-items: center; justify-content: center; }
       #skChatBubbleTrigger {
-        position: fixed;
-        right: 20px;
-        bottom: 20px;
-        z-index: 70;
-        background: #f59e0b;
-        color: #0f172a;
-        border: none;
-        border-radius: 999px;
-        padding: 10px 16px;
-        font-weight: 700;
-        font-size: 14px;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+        position: fixed; right: 20px; bottom: 20px; z-index: 70; background: #f59e0b; color: #0f172a;
+        border: none; border-radius: 999px; padding: 10px 16px; font-weight: 700; font-size: 14px;
+        cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
       }
     `;
     document.head.appendChild(style);
   }
 
   function findExistingChatTrigger() {
-    const direct =
-      $('chatOpen') ||
-      $('openChat') ||
-      document.querySelector('[data-open="chatDialog"], [data-open="chat"], [data-open*="chat" i], [id*="chatOpen" i], [id*="openChat" i], .chat-trigger, .chat-btn, .chat-bubble, .chat-fab');
+    const direct = $('chatOpen') || $('openChat') || document.querySelector('[data-open="chatDialog"], [data-open="chat"], [data-open*="chat" i], [id*="chatOpen" i], [id*="openChat" i], .chat-trigger, .chat-btn, .chat-bubble, .chat-fab');
     if (direct) return direct;
-
     const candidates = document.querySelectorAll('button, [role="button"], a');
     for (const el of candidates) {
       if (el.id === 'agendaOpen' || el.closest('#agendaDialog')) continue;
@@ -199,12 +135,8 @@
       created.innerHTML = `<span class="sk-chat-icon-slot">${CHAT_BUBBLE_SVG}</span><span>Chat</span>`;
       created.addEventListener('click', () => {
         const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"], [class*="chat-panel"]');
-        if (dlg && typeof dlg.showModal === 'function' && !dlg.open) {
-          dlg.showModal();
-        } else if (dlg) {
-          dlg.classList.add('open');
-          dlg.style.display = '';
-        }
+        if (dlg && typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+        else if (dlg) { dlg.classList.add('open'); dlg.style.display = ''; }
         window.dispatchEvent(new CustomEvent('chat-opened'));
       });
       document.body.appendChild(created);
@@ -224,41 +156,24 @@
   }
 
   function countUnreadIncoming() {
-    return cachedMessages.filter(m => {
-      if (!isIncomingMessage(m)) return false;
-      return getMessageStatus(m) !== 'read';
-    }).length;
+    return cachedMessages.filter(m => isIncomingMessage(m) && getMessageStatus(m) !== 'read').length;
   }
 
-  async function markVisibleIncomingAsRead() {
+  function markVisibleIncomingAsRead() {
     if (!isChatOpen()) return;
     let changed = false;
     const sb = window.sbClient;
-
     for (const m of cachedMessages) {
       if (!isIncomingMessage(m)) continue;
       const id = String(m.id ?? '');
       if (!id) continue;
-      if (!deliveredIds.has(id)) {
-        deliveredIds.add(id);
-        m.delivered = true;
-        changed = true;
-      }
+      if (!deliveredIds.has(id)) { deliveredIds.add(id); m.delivered = true; changed = true; }
       if (!readIds.has(id)) {
-        readIds.add(id);
-        m.read = true;
-        m.status = 'read';
-        changed = true;
-        if (sb) {
-          sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.id).then(() => {}, () => {});
-        }
+        readIds.add(id); m.read = true; m.status = 'read'; changed = true;
+        if (sb) sb.from('messages').update({ read: true, status: 'read' }).eq('id', m.id).then(() => {}, () => {});
       }
     }
-
-    if (changed) {
-      persistSets();
-      renderAll();
-    }
+    if (changed) persistSets();
   }
 
   function markIncomingAsDelivered() {
@@ -269,42 +184,28 @@
       const id = String(m.id ?? '');
       if (!id) continue;
       if (!deliveredIds.has(id)) {
-        deliveredIds.add(id);
-        m.delivered = true;
+        deliveredIds.add(id); m.delivered = true;
         if (getMessageStatus(m) === 'sent') m.status = 'delivered';
         changed = true;
-        if (sb) {
-          sb.from('messages').update({ delivered: true }).eq('id', m.id).then(() => {}, () => {});
-        }
+        if (sb) sb.from('messages').update({ delivered: true }).eq('id', m.id).then(() => {}, () => {});
       }
     }
-    if (changed) {
-      persistSets();
-    }
+    if (changed) persistSets();
   }
 
   function renderMessageButterflies() {
     const byId = new Map(cachedMessages.map(m => [String(m.id ?? ''), m]));
     const msgEls = document.querySelectorAll('[data-message-id], [data-msg-id], .chat-message, .message-item, .message');
-
     msgEls.forEach(el => {
       if (el.closest('#skChatBubbleTrigger, [id*="chatOpen" i], .chat-trigger, .chat-btn')) return;
       const id = el.getAttribute('data-message-id') || el.getAttribute('data-msg-id') || '';
       const msg = id ? byId.get(String(id)) : null;
-      const isOutgoing =
-        el.classList.contains('outgoing') ||
-        el.classList.contains('sent') ||
-        el.classList.contains('self') ||
-        el.dataset.outgoing === 'true' ||
-        (msg && !isIncomingMessage(msg));
-
+      const isOutgoing = el.classList.contains('outgoing') || el.classList.contains('sent') || el.classList.contains('self') || el.dataset.outgoing === 'true' || (msg && !isIncomingMessage(msg));
       if (!isOutgoing) return;
-
       const status = msg ? getMessageStatus(msg) : (el.dataset.status || 'sent');
       const nextHtml = renderButterfliesHtml(status);
       const target = el.querySelector('.message-meta, .msg-meta, .message-status, .msg-status, .timestamp, time') || el;
-      let holder = target.querySelector('.sk-butterfly-group');
-
+      const holder = target.querySelector('.sk-butterfly-group');
       if (!holder) {
         const wrap = document.createElement('span');
         wrap.innerHTML = nextHtml;
@@ -317,39 +218,21 @@
     });
   }
 
-  function ensureIconSlot(btn) {
-    let slot = btn.querySelector('.sk-chat-icon-slot');
-    if (!slot) {
-      const existingIcon = btn.querySelector('svg, i');
-      slot = document.createElement('span');
-      slot.className = 'sk-chat-icon-slot';
-      if (existingIcon) {
-        originalIconSlotHtml = existingIcon.outerHTML;
-        existingIcon.replaceWith(slot);
-      } else {
-        originalIconSlotHtml = CHAT_BUBBLE_SVG;
-        btn.prepend(slot);
-      }
-    }
-    return slot;
-  }
-
   function renderChatNotificationBadge() {
     const btn = ensureChatTrigger();
     if (!btn) return;
-
-    const computedPos = window.getComputedStyle(btn).position;
-    if (computedPos === 'static') {
-      btn.style.position = 'relative';
+    if (window.getComputedStyle(btn).position === 'static') btn.style.position = 'relative';
+    let slot = btn.querySelector('.sk-chat-icon-slot');
+    if (!slot) {
+      slot = document.createElement('span');
+      slot.className = 'sk-chat-icon-slot';
+      const existingIcon = btn.querySelector('svg, i');
+      if (existingIcon) existingIcon.replaceWith(slot);
+      else btn.prepend(slot);
     }
+    if (slot.innerHTML !== CHAT_BUBBLE_SVG) slot.innerHTML = CHAT_BUBBLE_SVG;
 
-    const slot = ensureIconSlot(btn);
     const unread = countUnreadIncoming();
-
-    if (slot.innerHTML !== CHAT_BUBBLE_SVG) {
-      slot.innerHTML = CHAT_BUBBLE_SVG;
-    }
-
     let badge = btn.querySelector('.sk-chat-unread-badge');
     const badgeText = unread > 99 ? '99+' : String(unread);
     if (unread > 0) {
@@ -377,6 +260,11 @@
     }
   }
 
+  function scheduleRender() {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(renderAll, 120);
+  }
+
   function ingestMessages(list) {
     if (!Array.isArray(list)) return;
     const map = new Map(cachedMessages.map(m => [String(m.id ?? ''), m]));
@@ -387,8 +275,7 @@
       const prev = map.get(id) || {};
       const merged = { ...prev, ...raw, id };
       if (merged.read === true || merged.lido === true || merged.status === 'read') {
-        readIds.add(id);
-        deliveredIds.add(id);
+        readIds.add(id); deliveredIds.add(id);
       } else if (merged.delivered === true || merged.entregue === true || merged.status === 'delivered') {
         deliveredIds.add(id);
       }
@@ -396,11 +283,8 @@
     }
     cachedMessages = [...map.values()];
     markIncomingAsDelivered();
-    if (isChatOpen()) {
-      markVisibleIncomingAsRead();
-    } else {
-      persistSets();
-    }
+    if (isChatOpen()) markVisibleIncomingAsRead();
+    else persistSets();
     renderAll();
   }
 
@@ -409,9 +293,7 @@
     if (!sb) return;
     try {
       const { data, error } = await sb.from('messages').select('*').order('created_at', { ascending: true });
-      if (!error && Array.isArray(data)) {
-        ingestMessages(data);
-      }
+      if (!error && Array.isArray(data)) ingestMessages(data);
     } catch (_) {}
   }
 
@@ -421,37 +303,27 @@
       else if (Array.isArray(e.detail?.messages)) ingestMessages(e.detail.messages);
       renderAll();
     });
-
     window.addEventListener('chat-message-received', e => {
       if (e.detail) ingestMessages([e.detail]);
       renderAll();
     });
-
     window.addEventListener('chat-opened', () => {
       markVisibleIncomingAsRead();
       renderAll();
     });
-
     document.addEventListener('click', e => {
       const trigger = findExistingChatTrigger() || $('skChatBubbleTrigger');
       if (trigger && (e.target === trigger || trigger.contains(e.target))) {
-        setTimeout(() => {
-          markVisibleIncomingAsRead();
-          renderAll();
-        }, 60);
+        setTimeout(() => { markVisibleIncomingAsRead(); renderAll(); }, 80);
       }
     });
-
     const sb = window.sbClient;
     if (sb && typeof sb.channel === 'function') {
       try {
         sb.channel('sk-chat-status-watcher')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
-            if (payload?.new) {
-              ingestMessages([payload.new]);
-            } else {
-              syncMessagesFromCloud();
-            }
+            if (payload?.new) ingestMessages([payload.new]);
+            else syncMessagesFromCloud();
           })
           .subscribe();
       } catch (_) {}
@@ -464,19 +336,12 @@
     hookChatEvents();
     renderAll();
     syncMessagesFromCloud();
-
     const observer = new MutationObserver(() => {
       if (isUpdatingDom) return;
-      if (isChatOpen()) markVisibleIncomingAsRead();
-      renderAll();
+      scheduleRender();
     });
     observer.observe(document.body, { childList: true, subtree: true });
   });
 
-  window.skChatStatus = {
-    ingest: ingestMessages,
-    sync: syncMessagesFromCloud,
-    markRead: markVisibleIncomingAsRead,
-    refresh: renderAll
-  };
+  window.skChatStatus = { ingest: ingestMessages, sync: syncMessagesFromCloud, markRead: markVisibleIncomingAsRead, refresh: renderAll };
 })();
