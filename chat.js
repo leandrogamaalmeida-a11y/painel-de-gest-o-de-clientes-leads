@@ -15,6 +15,7 @@
   let notifiedIds = new Set();
   let activeChannel = 'general';
   let isUpdatingDom = false;
+  let lastBannerText = '';
 
   const $ = id => document.getElementById(id);
 
@@ -34,6 +35,13 @@
       : (typeof window.getLoadedUsers === 'function' ? window.getLoadedUsers() : []);
     const me = currentUserId();
     return (Array.isArray(list) ? list : []).filter(u => u && String(u.id || u.email || u.name) !== me && u.active !== false);
+  }
+
+  function formatUserOptionLabel(u) {
+    const uid = String(u.id || u.email || u.name || '');
+    const uname = String(u.name || u.email || uid);
+    const role = String(u.role || u.funcao || u.cargo || u.setor || u.department || u.perfil || '').trim();
+    return role ? `${uname} — ${role}` : uname;
   }
 
   function loadJson(key, fallback) {
@@ -75,14 +83,31 @@
     }
   }
 
+  function showInAppAlert(sender, text) {
+    const alertEl = $('skChatAlertBanner');
+    if (!alertEl) return;
+    const msg = `Nova mensagem de ${sender}: ${text}`;
+    if (lastBannerText === msg && alertEl.style.display !== 'none') return;
+    lastBannerText = msg;
+    alertEl.textContent = msg;
+    alertEl.style.display = 'block';
+    clearTimeout(alertEl._hideTimer);
+    alertEl._hideTimer = setTimeout(() => {
+      alertEl.style.display = 'none';
+      lastBannerText = '';
+    }, 5000);
+  }
+
   function triggerDesktopNotification(msg) {
     if (!msg) return;
     const id = String(msg.id ?? '');
     if (id && notifiedIds.has(id)) return;
     if (id) notifiedIds.add(id);
 
-    const sender = msg.sender_name || msg.from_name || msg.user_name || 'Nova mensagem';
+    const sender = msg.sender_name || msg.from_name || msg.user_name || 'Equipe';
     const text = String(msg.text || msg.body || msg.message || 'Você recebeu uma mensagem no chat.');
+    showInAppAlert(sender, text);
+
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
         const n = new Notification(`Styllo Kaza • ${sender}`, { body: text });
@@ -163,6 +188,12 @@
         border: none; border-radius: 999px; padding: 10px 16px; font-weight: 700; font-size: 14px;
         cursor: pointer; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
       }
+      #skChatAlertBanner {
+        position: fixed; right: 20px; bottom: 72px; z-index: 80; display: none;
+        background: #1e293b; color: #f8fafc; border-left: 4px solid #ef4444; border-radius: 10px;
+        padding: 10px 14px; font-size: 12px; font-weight: 600; max-width: 340px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      }
       #skChatFallbackWindow {
         position: fixed; right: 20px; bottom: 74px; width: 360px; max-width: calc(100vw - 32px);
         background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 14px;
@@ -227,11 +258,10 @@
     const sel = $('skChatChannelSelect');
     if (!sel) return;
     const prev = activeChannel;
-    sel.replaceChildren(new Option('Chat Geral (Todos os usuários)', 'general'));
+    sel.replaceChildren(new Option('Chat Geral', 'general'));
     for (const u of getAvailableUsers()) {
       const uid = String(u.id || u.email || u.name);
-      const uname = String(u.name || u.email || uid);
-      sel.add(new Option(`Conversa com: ${uname}`, uid));
+      sel.add(new Option(formatUserOptionLabel(u), uid));
     }
     if ([...sel.options].some(o => o.value === prev)) {
       sel.value = prev;
@@ -252,7 +282,51 @@
     return (sender === me && recipient === activeChannel) || (sender === activeChannel && (!recipient || recipient === me || recipient === activeChannel));
   }
 
+  function sendMessageToSupabase(newMsg) {
+    const sb = window.sbClient;
+    if (!sb) return;
+    const payloadWithChannel = {
+      id: newMsg.id,
+      body: newMsg.body,
+      sender_id: newMsg.sender_id,
+      sender_name: newMsg.sender_name,
+      recipient_id: newMsg.recipient_id,
+      channel: newMsg.channel,
+      status: 'sent'
+    };
+    sb.from('messages').insert(payloadWithChannel).then(({ error }) => {
+      if (!error) {
+        newMsg.delivered = true;
+        newMsg.status = 'delivered';
+        persistSets();
+        renderFallbackMessages();
+        renderAll();
+        return;
+      }
+      sb.from('messages').insert({
+        id: newMsg.id,
+        body: newMsg.body,
+        sender_id: newMsg.sender_id,
+        sender_name: newMsg.sender_name,
+        status: 'sent'
+      }).then(({ error: err2 }) => {
+        if (!err2) {
+          newMsg.delivered = true;
+          newMsg.status = 'delivered';
+          persistSets();
+          renderFallbackMessages();
+          renderAll();
+        }
+      }, () => {});
+    }, () => {});
+  }
+
   function ensureFallbackWindow() {
+    if (document.body && !$('skChatAlertBanner')) {
+      const banner = document.createElement('div');
+      banner.id = 'skChatAlertBanner';
+      document.body.appendChild(banner);
+    }
     if ($('skChatFallbackWindow') || !document.body) return;
     const win = document.createElement('div');
     win.id = 'skChatFallbackWindow';
@@ -324,25 +398,7 @@
       if (input) input.value = '';
       renderFallbackMessages();
       renderAll();
-
-      const sb = window.sbClient;
-      if (sb) {
-        sb.from('messages').insert({
-          id: newMsg.id,
-          body: newMsg.body,
-          sender_id: newMsg.sender_id,
-          sender_name: newMsg.sender_name,
-          status: 'sent'
-        }).then(({ error }) => {
-          if (!error) {
-            newMsg.delivered = true;
-            newMsg.status = 'delivered';
-            persistSets();
-            renderFallbackMessages();
-            renderAll();
-          }
-        }, () => {});
-      }
+      sendMessageToSupabase(newMsg);
     });
 
     $('skChatFallbackBody')?.addEventListener('click', e => {
@@ -625,7 +681,12 @@
       const id = String(raw.id ?? raw.message_id ?? '');
       if (!id) continue;
       const prev = map.get(id) || {};
-      const merged = { ...prev, ...raw, id };
+      const merged = {
+        ...prev,
+        ...raw,
+        id,
+        channel: raw.channel || prev.channel || (raw.recipient_id ? String(raw.recipient_id) : 'general')
+      };
       if (merged.read === true || merged.lido === true || merged.status === 'read') {
         readIds.add(id); deliveredIds.add(id);
       } else if (merged.delivered === true || merged.entregue === true || merged.status === 'delivered') {
@@ -677,8 +738,15 @@
       try {
         sb.channel('sk-chat-status-watcher')
           .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
-            if (payload?.new) ingestMessages([payload.new], true);
-            else syncMessagesFromCloud();
+            if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.old.id));
+              persistSets();
+              renderAll();
+            } else if (payload?.new) {
+              ingestMessages([payload.new], true);
+            } else {
+              syncMessagesFromCloud();
+            }
           })
           .subscribe();
       } catch (_) {}
@@ -687,6 +755,7 @@
 
   function boot() {
     initSets();
+    requestBrowserNotificationPermission();
     injectStyles();
     ensureFallbackWindow();
     hookChatEvents();
@@ -696,7 +765,7 @@
       if (isChatOpen()) markVisibleIncomingAsRead();
       syncMessagesFromCloud();
       renderAll();
-    }, 2500);
+    }, 2000);
   }
 
   if (document.readyState === 'loading') {
