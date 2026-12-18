@@ -3,6 +3,7 @@
   const READ_STORE_KEY = 'sk_chat_read_ids_v1';
   const DELIVERED_STORE_KEY = 'sk_chat_delivered_ids_v1';
   const BROADCAST_BUS_NAME = 'sk_chat_tab_bus_v1';
+  const SESSION_ID = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
 
   const BUTTERFLY_SVG = `<svg class="sk-butterfly" viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 10.6C10.5 7.4 6.8 5.2 4.1 6.3c-2.1.8-2.6 3.5-1.1 5.3.9 1.1 2.3 1.4 3.6 1.2-1.8.8-2.9 2.6-2.3 4.5.6 1.8 2.6 2.5 4.4 1.6 1.6-.8 2.8-2.8 3.2-5.4.4 2.6 1.6 4.6 3.2 5.4 1.8.9 3.8.2 4.4-1.6.6-1.9-.5-3.7-2.3-4.5 1.3.2 2.7-.1 3.6-1.2 1.5-1.8 1-4.5-1.1-5.3-2.7-1.1-6.4 1.1-7.9 4.3z"/></svg>`;
 
@@ -18,6 +19,8 @@
   let isUpdatingDom = false;
   let lastBannerText = '';
   let broadcastChannel = null;
+  let postgresChannel = null;
+  let boundSupabaseRef = null;
   let isBroadcastReady = false;
   let pendingBroadcastQueue = [];
   let tabBus = null;
@@ -26,7 +29,7 @@
 
   function getSupabase() {
     if (window.sbClient && typeof window.sbClient.from === 'function') return window.sbClient;
-    for (const key of ['supabaseClient', 'sb', 'client', 'db']) {
+    for (const key of ['supabaseClient', 'sb', 'client', 'db', '_supabase']) {
       const candidate = window[key];
       if (candidate && typeof candidate.from === 'function') return candidate;
     }
@@ -233,6 +236,9 @@
         background: #1e293b; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;
         border-bottom: 1px solid #334155; font-weight: 700; font-size: 14px; color: #f59e0b;
       }
+      #skChatLiveStatus {
+        font-size: 10px; font-weight: 600; color: #94a3b8; margin-left: 8px;
+      }
       #skChatFallbackClose {
         background: transparent; border: none; color: #cbd5e1; font-size: 18px; cursor: pointer; line-height: 1;
       }
@@ -284,6 +290,22 @@
     document.head.appendChild(style);
   }
 
+  function updateLiveStatusLabel() {
+    const el = $('skChatLiveStatus');
+    if (!el) return;
+    const sb = getSupabase();
+    if (isBroadcastReady) {
+      el.textContent = '• Ao vivo';
+      el.style.color = '#22c55e';
+    } else if (sb) {
+      el.textContent = '• Sincronizando';
+      el.style.color = '#f59e0b';
+    } else {
+      el.textContent = '• Local';
+      el.style.color = '#94a3b8';
+    }
+  }
+
   function populateChannelSelect() {
     const sel = $('skChatChannelSelect');
     if (!sel) return;
@@ -324,7 +346,8 @@
   }
 
   function emitBroadcast(event, payload) {
-    const packet = { type: 'broadcast', event, payload };
+    const enriched = payload && typeof payload === 'object' ? { ...payload, _sessionId: SESSION_ID } : payload;
+    const packet = { type: 'broadcast', event, payload: enriched };
     if (tabBus) {
       try { tabBus.postMessage(packet); } catch (_) {}
     }
@@ -395,7 +418,7 @@
     win.id = 'skChatFallbackWindow';
     win.innerHTML = `
       <div id="skChatFallbackHeader">
-        <span>Chat da Equipe</span>
+        <span>Chat da Equipe<span id="skChatLiveStatus"></span></span>
         <button type="button" id="skChatFallbackClose" aria-label="Fechar chat">×</button>
       </div>
       <div id="skChatChannelBar">
@@ -412,6 +435,7 @@
     `;
     document.body.appendChild(win);
     populateChannelSelect();
+    updateLiveStatusLabel();
 
     $('skChatChannelSelect')?.addEventListener('change', e => {
       activeChannel = e.target.value || 'general';
@@ -462,6 +486,7 @@
       renderFallbackMessages();
       renderAll();
       sendMessageToCloud(newMsg);
+      window.dispatchEvent(new CustomEvent('chat-message-sent', { detail: newMsg }));
     });
 
     $('skChatFallbackBody')?.addEventListener('click', e => {
@@ -508,6 +533,7 @@
     const bodyEl = $('skChatFallbackBody');
     if (!bodyEl) return;
     populateChannelSelect();
+    updateLiveStatusLabel();
     const list = cachedMessages.filter(messageMatchesChannel);
     if (!list.length) {
       bodyEl.innerHTML = `<div style="color:#94a3b8;text-align:center;padding:12px;">${activeChannel === 'general' ? 'Nenhuma mensagem no chat geral ainda.' : 'Nenhuma mensagem nesta conversa ainda.'}</div>`;
@@ -536,7 +562,7 @@
 
   function openChatSurface() {
     requestBrowserNotificationPermission();
-    const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"], [class*="chat-panel"]');
+    const dlg = $('chatDialog') || document.querySelector('[id*="chat"][role="dialog"], [class*="chat-drawer"].open, [class*="chat-panel"].open, .chat-open');
     if (dlg) {
       if (typeof dlg.showModal === 'function' && !dlg.open) {
         try { dlg.showModal(); } catch (_) {}
@@ -609,6 +635,7 @@
   }
 
   function isIncomingMessage(msg) {
+    if (msg?._sessionId && msg._sessionId !== SESSION_ID) return true;
     const meAliases = new Set(currentUserAliases());
     const senderId = String(msg?.sender_id ?? msg?.from_id ?? msg?.user_id ?? msg?.owner_id ?? '').trim().toLowerCase();
     const senderName = String(msg?.sender_name ?? msg?.from_name ?? msg?.user_name ?? msg?.author ?? '').trim().toLowerCase();
@@ -734,6 +761,7 @@
     try {
       renderMessageButterflies();
       renderChatNotificationBadge();
+      updateLiveStatusLabel();
       if (isChatOpen()) renderFallbackMessages();
     } finally {
       isUpdatingDom = false;
@@ -787,8 +815,11 @@
   }
 
   function handleIncomingBusPacket(event, payload) {
-    if (event === 'chat_msg' && payload && isIncomingMessage(payload)) {
-      ingestMessages([payload], true);
+    if (payload && payload._sessionId && payload._sessionId === SESSION_ID) return;
+    if (event === 'chat_msg' && payload) {
+      const normalized = { ...payload, isSelf: false, fromSelf: false };
+      ingestMessages([normalized], true);
+      window.dispatchEvent(new CustomEvent('chat-message-received', { detail: normalized }));
     } else if (event === 'chat_edit' && payload?.id) {
       ingestMessages([payload], false);
     } else if (event === 'chat_delete' && (payload?.id || payload?.server_id)) {
@@ -796,6 +827,43 @@
       persistSets();
       renderAll();
     }
+  }
+
+  function bindSupabaseChannelsIfReady() {
+    const sb = getSupabase();
+    if (!sb || typeof sb.channel !== 'function' || boundSupabaseRef === sb) return;
+    boundSupabaseRef = sb;
+
+    try {
+      broadcastChannel = sb.channel('sk-chat-live-broadcast');
+      broadcastChannel
+        .on('broadcast', { event: 'chat_msg' }, ({ payload }) => handleIncomingBusPacket('chat_msg', payload))
+        .on('broadcast', { event: 'chat_edit' }, ({ payload }) => handleIncomingBusPacket('chat_edit', payload))
+        .on('broadcast', { event: 'chat_delete' }, ({ payload }) => handleIncomingBusPacket('chat_delete', payload))
+        .subscribe(status => {
+          if (status === 'SUBSCRIBED') {
+            isBroadcastReady = true;
+            flushBroadcastQueue();
+            updateLiveStatusLabel();
+          }
+        });
+    } catch (_) {}
+
+    try {
+      postgresChannel = sb.channel('sk-chat-status-watcher')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
+          if (payload?.eventType === 'DELETE' && payload?.old?.id) {
+            cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.old.id) && String(m.server_id || '') !== String(payload.old.id));
+            persistSets();
+            renderAll();
+          } else if (payload?.new) {
+            ingestMessages([payload.new], true);
+          } else {
+            syncMessagesFromCloud();
+          }
+        })
+        .subscribe();
+    } catch (_) {}
   }
 
   function hookChatEvents() {
@@ -822,38 +890,7 @@
       } catch (_) {}
     }
 
-    const sb = getSupabase();
-    if (sb && typeof sb.channel === 'function') {
-      try {
-        broadcastChannel = sb.channel('sk-chat-live-broadcast');
-        broadcastChannel
-          .on('broadcast', { event: 'chat_msg' }, ({ payload }) => handleIncomingBusPacket('chat_msg', payload))
-          .on('broadcast', { event: 'chat_edit' }, ({ payload }) => handleIncomingBusPacket('chat_edit', payload))
-          .on('broadcast', { event: 'chat_delete' }, ({ payload }) => handleIncomingBusPacket('chat_delete', payload))
-          .subscribe(status => {
-            if (status === 'SUBSCRIBED') {
-              isBroadcastReady = true;
-              flushBroadcastQueue();
-            }
-          });
-      } catch (_) {}
-
-      try {
-        sb.channel('sk-chat-status-watcher')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, payload => {
-            if (payload?.eventType === 'DELETE' && payload?.old?.id) {
-              cachedMessages = cachedMessages.filter(m => String(m.id) !== String(payload.old.id) && String(m.server_id || '') !== String(payload.old.id));
-              persistSets();
-              renderAll();
-            } else if (payload?.new) {
-              ingestMessages([payload.new], true);
-            } else {
-              syncMessagesFromCloud();
-            }
-          })
-          .subscribe();
-      } catch (_) {}
-    }
+    bindSupabaseChannelsIfReady();
   }
 
   function boot() {
@@ -865,6 +902,7 @@
     renderAll();
     syncMessagesFromCloud();
     setInterval(() => {
+      bindSupabaseChannelsIfReady();
       if (isChatOpen()) markVisibleIncomingAsRead();
       syncMessagesFromCloud();
       renderAll();
