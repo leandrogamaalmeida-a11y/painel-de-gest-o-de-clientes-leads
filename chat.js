@@ -70,11 +70,35 @@
     });
   }
 
+  function getUserAliases(u) {
+    return [u.id, u.user_id, u.email, u.name].filter(Boolean).map(v => String(v).trim().toLowerCase());
+  }
+
+  function countUnreadForChannel(channelKey, userObj = null) {
+    let count = 0;
+    const isGen = channelKey === 'general';
+    const userAliases = userObj ? new Set(getUserAliases(userObj)) : null;
+    for (const m of cachedMessages) {
+      if (!m || !isIncomingMessage(m) || getMessageStatus(m) === 'read') continue;
+      const mChan = String(m.channel || (m.recipient_id ? m.recipient_id : 'general')).trim();
+      const mSender = String(m.sender_id || '').trim().toLowerCase();
+      const mSenderName = String(m.sender_name || '').trim().toLowerCase();
+      if (isGen) {
+        if (mChan === 'general' || !m.recipient_id) count++;
+      } else if (userAliases) {
+        if ((userAliases.has(mSender) || (mSenderName && userAliases.has(mSenderName))) && m.recipient_id) count++;
+      }
+    }
+    return count;
+  }
+
   function formatUserOptionLabel(u) {
     const uid = String(u.id || u.email || u.name || '');
     const uname = String(u.name || u.email || uid);
     const role = String(u.role || u.funcao || u.cargo || u.setor || u.department || u.perfil || '').trim();
-    return role ? `${uname} — ${role}` : uname;
+    const base = role ? `${uname} — ${role}` : uname;
+    const unread = countUnreadForChannel(uid, u);
+    return unread > 0 ? `${base} 🔴 (${unread})` : base;
   }
 
   function loadJson(key, fallback) {
@@ -214,6 +238,10 @@
         border-radius: 999px; background: #ef4444; color: #ffffff; font-size: 11px; font-weight: 700;
         line-height: 18px; text-align: center; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); pointer-events: none; z-index: 5;
       }
+      .sk-channel-unread-dot {
+        width: 10px; height: 10px; border-radius: 999px; background: #ef4444; flex: 0 0 auto;
+        box-shadow: 0 0 6px rgba(239, 68, 68, 0.8); display: none;
+      }
       .sk-chat-ref-icon { width: 22px; height: 22px; flex: 0 0 auto; vertical-align: middle; }
       .sk-chat-icon-slot { display: inline-flex; align-items: center; justify-content: center; }
       #skChatBubbleTrigger {
@@ -243,7 +271,7 @@
         background: transparent; border: none; color: #cbd5e1; font-size: 18px; cursor: pointer; line-height: 1;
       }
       #skChatChannelBar {
-        background: #172033; padding: 8px 10px; border-bottom: 1px solid #334155; display: flex; gap: 6px; align-items: center;
+        background: #172033; padding: 8px 10px; border-bottom: 1px solid #334155; display: flex; gap: 8px; align-items: center;
       }
       #skChatChannelSelect {
         flex: 1; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 6px 8px; font-size: 12px;
@@ -310,17 +338,26 @@
     const sel = $('skChatChannelSelect');
     if (!sel) return;
     const prev = activeChannel;
-    sel.replaceChildren(new Option('Chat Geral', 'general'));
+    const genUnread = countUnreadForChannel('general');
+    sel.replaceChildren(new Option(genUnread > 0 ? `Chat Geral 🔴 (${genUnread})` : 'Chat Geral', 'general'));
+
+    let anyOtherUnread = genUnread > 0 && activeChannel !== 'general';
     for (const u of getAvailableUsers()) {
       const uid = String(u.id || u.email || u.name);
+      const uUnread = countUnreadForChannel(uid, u);
+      if (uUnread > 0 && uid !== activeChannel) anyOtherUnread = true;
       sel.add(new Option(formatUserOptionLabel(u), uid));
     }
+
     if ([...sel.options].some(o => o.value === prev)) {
       sel.value = prev;
     } else {
       activeChannel = 'general';
       sel.value = 'general';
     }
+
+    const dot = $('skChatChannelDot');
+    if (dot) dot.style.display = anyOtherUnread ? 'inline-block' : 'none';
   }
 
   function messageMatchesChannel(msg) {
@@ -423,6 +460,7 @@
       </div>
       <div id="skChatChannelBar">
         <select id="skChatChannelSelect" aria-label="Selecionar conversa"></select>
+        <span id="skChatChannelDot" class="sk-channel-unread-dot" title="Nova mensagem em outra conversa"></span>
       </div>
       <div id="skChatFallbackBody"></div>
       <div id="skChatEmojiBar" aria-label="Emojis">
@@ -439,6 +477,7 @@
 
     $('skChatChannelSelect')?.addEventListener('change', e => {
       activeChannel = e.target.value || 'general';
+      markVisibleIncomingAsRead();
       renderFallbackMessages();
       renderAll();
     });
@@ -581,6 +620,7 @@
       win.style.display = willOpen ? 'flex' : 'none';
       document.body.classList.toggle('chat-open', willOpen);
       if (willOpen) {
+        markVisibleIncomingAsRead();
         renderFallbackMessages();
         window.dispatchEvent(new CustomEvent('chat-opened'));
       }
@@ -667,7 +707,7 @@
     let changed = false;
     const sb = getSupabase();
     for (const m of cachedMessages) {
-      if (!isIncomingMessage(m)) continue;
+      if (!isIncomingMessage(m) || !messageMatchesChannel(m)) continue;
       const id = String(m.id ?? '');
       if (!id) continue;
       if (!deliveredIds.has(id)) { deliveredIds.add(id); m.delivered = true; changed = true; }
