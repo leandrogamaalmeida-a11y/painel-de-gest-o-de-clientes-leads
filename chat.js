@@ -40,6 +40,14 @@
     return (typeof currentAccount !== 'undefined' && currentAccount) || window.currentAccount || null;
   }
 
+  function isAppUnlocked() {
+    const home = $('homeScreen');
+    if (home && !home.classList.contains('hidden')) return false;
+    const login = $('loginOverlay');
+    if (login && !login.classList.contains('hidden')) return false;
+    return Boolean(currentUserObj());
+  }
+
   function currentUserId() {
     const u = currentUserObj();
     return String(u?.id || u?.user_id || u?.email || u?.name || 'eu').trim();
@@ -141,6 +149,7 @@
   }
 
   function showInAppAlert(sender, text) {
+    if (!isAppUnlocked()) return;
     const alertEl = $('skChatAlertBanner');
     if (!alertEl) return;
     const msg = `Nova mensagem de ${sender}: ${text}`;
@@ -640,9 +649,10 @@
   }
 
   function ensureChatTrigger() {
+    const unlocked = isAppUnlocked();
     const existing = findExistingChatTrigger();
     if (existing) {
-      if (existing.style.display === 'none') existing.style.display = '';
+      existing.style.display = unlocked ? '' : 'none';
       if (!existing.dataset.skChatBound) {
         existing.dataset.skChatBound = '1';
         existing.addEventListener('click', () => {
@@ -799,6 +809,18 @@
     if (isUpdatingDom) return;
     isUpdatingDom = true;
     try {
+      const unlocked = isAppUnlocked();
+      const trigger = $('skChatBubbleTrigger') || findExistingChatTrigger();
+      const win = $('skChatFallbackWindow');
+      const banner = $('skChatAlertBanner');
+      if (!unlocked) {
+        if (trigger) trigger.style.display = 'none';
+        if (win) win.style.display = 'none';
+        if (banner) banner.style.display = 'none';
+        document.body.classList.remove('chat-open');
+        return;
+      }
+      if (trigger) trigger.style.display = '';
       renderMessageButterflies();
       renderChatNotificationBadge();
       updateLiveStatusLabel();
@@ -833,7 +855,12 @@
         triggerDesktopNotification(merged);
       }
     }
-    cachedMessages = [...map.values()];
+    cachedMessages = [...map.values()].sort((a, b) => {
+      const ta = Date.parse(a?.created_at || '') || 0;
+      const tb = Date.parse(b?.created_at || '') || 0;
+      if (ta && tb && ta !== tb) return ta - tb;
+      return String(a?.id || '').localeCompare(String(b?.id || ''));
+    });
     markIncomingAsDelivered();
     if (isChatOpen()) markVisibleIncomingAsRead();
     else persistSets();
@@ -845,7 +872,12 @@
     if (!sb) return;
     for (const table of ['messages', 'chat_messages']) {
       try {
-        const { data, error } = await sb.from(table).select('*');
+        let { data, error } = await sb.from(table).select('*').order('created_at', { ascending: true });
+        if (error) {
+          const fallback = await sb.from(table).select('*');
+          data = fallback.data;
+          error = fallback.error;
+        }
         if (!error && Array.isArray(data)) {
           ingestMessages(data, false);
           return;
@@ -918,6 +950,12 @@
     });
     window.addEventListener('chat-opened', () => {
       markVisibleIncomingAsRead();
+      renderAll();
+    });
+    window.addEventListener('account-role-change', () => {
+      renderAll();
+    });
+    window.addEventListener('chat-role-change', () => {
       renderAll();
     });
 
