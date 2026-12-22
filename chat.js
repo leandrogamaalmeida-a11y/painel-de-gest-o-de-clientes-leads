@@ -124,6 +124,61 @@
     } catch (_) {}
   }
 
+  const IDB_DB_NAME = 'sk_chat_idb_v1';
+  const IDB_STORE_NAME = 'kv';
+  let idbPromise = null;
+
+  function openChatIdb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(IDB_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+            db.createObjectStore(IDB_STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+
+  function idbGet(key) {
+    return openChatIdb().then(db => new Promise(resolve => {
+      if (!db) return resolve(undefined);
+      try {
+        const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+        const store = tx.objectStore(IDB_STORE_NAME);
+        const req = store.get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(undefined);
+      } catch (_) {
+        resolve(undefined);
+      }
+    }));
+  }
+
+  function idbSet(key, val) {
+    return openChatIdb().then(db => new Promise(resolve => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+        const store = tx.objectStore(IDB_STORE_NAME);
+        const req = store.put(val, key);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    }));
+  }
+
   function initSets() {
     const rList = loadJson(READ_STORE_KEY, []);
     const dList = loadJson(DELIVERED_STORE_KEY, []);
@@ -137,9 +192,53 @@
   }
 
   function persistSets() {
-    saveJson(READ_STORE_KEY, [...readIds]);
-    saveJson(DELIVERED_STORE_KEY, [...deliveredIds]);
+    const rArr = [...readIds];
+    const dArr = [...deliveredIds];
+    saveJson(READ_STORE_KEY, rArr);
+    saveJson(DELIVERED_STORE_KEY, dArr);
     saveJson(MSG_STORE_KEY, cachedMessages);
+    idbSet(READ_STORE_KEY, rArr);
+    idbSet(DELIVERED_STORE_KEY, dArr);
+    idbSet(MSG_STORE_KEY, cachedMessages);
+  }
+
+  async function hydrateFromIdb() {
+    try {
+      const [idbMsgs, idbRead, idbDel] = await Promise.all([
+        idbGet(MSG_STORE_KEY),
+        idbGet(READ_STORE_KEY),
+        idbGet(DELIVERED_STORE_KEY)
+      ]);
+      let changed = false;
+      if (Array.isArray(idbRead)) {
+        for (const id of idbRead) readIds.add(String(id));
+      }
+      if (Array.isArray(idbDel)) {
+        for (const id of idbDel) deliveredIds.add(String(id));
+      }
+      if (Array.isArray(idbMsgs) && idbMsgs.length) {
+        const map = new Map(cachedMessages.map(m => [String(m?.id ?? ''), m]));
+        for (const m of idbMsgs) {
+          if (!m || typeof m !== 'object') continue;
+          const id = String(m.id ?? '');
+          if (!id) continue;
+          if (!map.has(id)) {
+            map.set(id, m);
+            changed = true;
+          }
+        }
+        if (changed) {
+          cachedMessages = [...map.values()].sort((a, b) => {
+            const ta = Date.parse(a?.created_at || '') || 0;
+            const tb = Date.parse(b?.created_at || '') || 0;
+            if (ta && tb && ta !== tb) return ta - tb;
+            return String(a?.id || '').localeCompare(String(b?.id || ''));
+          });
+          saveJson(MSG_STORE_KEY, cachedMessages);
+          renderAll();
+        }
+      }
+    } catch (_) {}
   }
 
   function requestBrowserNotificationPermission() {
@@ -421,6 +520,9 @@
     };
 
     sb.from('messages').insert(fullPayload).select().then(({ data, error }) => {
+      if (error) {
+        console.warn('[skChat] insert messages falhou:', error.message || error);
+      }
       if (!error) {
         const savedRow = Array.isArray(data) && data[0] ? data[0] : null;
         if (savedRow?.id && String(savedRow.id) !== String(newMsg.id)) {
@@ -978,7 +1080,7 @@
     ensureFallbackWindow();
     hookChatEvents();
     renderAll();
-    syncMessagesFromCloud();
+    hydrateFromIdb().then(() => syncMessagesFromCloud());
     setInterval(() => {
       bindSupabaseChannelsIfReady();
       if (isChatOpen()) markVisibleIncomingAsRead();
